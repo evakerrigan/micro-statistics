@@ -5,7 +5,12 @@
  * own requests do. Nothing is stored or sent anywhere else.
  */
 
-import { MAX_RETRIES, pause, sleep } from './request-pacing';
+import {
+  MAX_RETRIES,
+  pause,
+  SHUTTERSTOCK_REQUEST_DELAY,
+  sleep,
+} from './request-pacing';
 
 export const SHUTTERSTOCK_ORIGIN = 'https://submit.shutterstock.com';
 const SHUTTERSTOCK_TAB_PATH = '/en/dashboard';
@@ -154,7 +159,7 @@ export const openShutterstockSession =
           throw new ShutterstockHttpError(result.status, path);
         }
 
-        await pause();
+        await pause(SHUTTERSTOCK_REQUEST_DELAY);
 
         try {
           return JSON.parse(result.text) as T;

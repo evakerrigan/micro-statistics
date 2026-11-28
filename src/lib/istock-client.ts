@@ -5,7 +5,12 @@
  * anti-forgery tokens.
  */
 
-import { MAX_RETRIES, pause, sleep } from './request-pacing';
+import {
+  ISTOCK_REQUEST_DELAY,
+  MAX_RETRIES,
+  pause,
+  sleep,
+} from './request-pacing';
 
 export const GETTY_ACCOUNT_ORIGIN = 'https://accountmanagement.gettyimages.com';
 const GETTY_ACCOUNT_TAB_PATH = '/Reports/Export';
@@ -225,7 +230,7 @@ export const openIstockSession = async (): Promise<IstockSession> => {
         throw new IstockHttpError(result.status, path);
       }
 
-      await pause();
+      await pause(ISTOCK_REQUEST_DELAY);
       return result.text;
     }
   };

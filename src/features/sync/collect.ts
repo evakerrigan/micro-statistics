@@ -40,7 +40,7 @@ export type SyncProgress = {
 type OnProgress = (progress: SyncProgress) => void;
 
 const MAX_PORTFOLIO_PAGES = 500;
-const CONCURRENCY = 1;
+const CONCURRENCY = 3;
 const CHECKPOINT_EVERY = 25;
 
 const monthKeyOf = (d: Date) =>
@@ -92,7 +92,7 @@ const fetchMediaPortfolio = async (
 
   if (pageCount > 1 && first.items.length > 0) {
     const pages = Array.from({ length: pageCount - 1 }, (_, i) => i + 2);
-    await runPool(pages, 2, async (page) => {
+    await runPool(pages, CONCURRENCY, async (page) => {
       const res = await fetchPortfolioPage(session, mediaType, page);
       for (const item of res.items) byId.set(item.id, item);
       onPageDone(pageCount);

@@ -4,7 +4,12 @@
  * user's existing login session, cookies and CSRF token exactly like the SPA.
  */
 
-import { MAX_RETRIES, pause, sleep } from './request-pacing';
+import {
+  ADOBE_REQUEST_DELAY,
+  MAX_RETRIES,
+  pause,
+  sleep,
+} from './request-pacing';
 
 export const ADOBE_ORIGIN = 'https://contributor.stock.adobe.com';
 const ADOBE_TAB_PATH = '/portfolio';
@@ -191,7 +196,7 @@ export const openAdobeSession = async (): Promise<AdobeSession> => {
         throw new AdobeHttpError(result.status, path);
       }
 
-      await pause();
+      await pause(ADOBE_REQUEST_DELAY);
 
       try {
         return JSON.parse(result.text) as T;
