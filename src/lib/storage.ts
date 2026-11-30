@@ -23,6 +23,9 @@ const PARTIAL_SYNC_BASE = 'partialSync';
 const ASSET_META_BASE = 'assetMeta';
 const IMAGE_HASHES_KEY = 'all:imageHashes';
 const ASSET_MATCH_OVERRIDES_KEY = 'all:assetMatches';
+const SHOOT_GROUPING_KEY = 'all:shootGrouping';
+
+export type ShootGroupingMode = 'date' | 'similarity';
 
 // Outside the extension (plain `npm run dev`) chrome.storage is unavailable,
 // so fall back to localStorage to keep the UI usable while developing.
@@ -160,6 +163,17 @@ export const loadAssetMatchOverrides =
 
 export const saveAssetMatchOverrides = (overrides: AssetMatchOverrides) =>
   writeRaw(ASSET_MATCH_OVERRIDES_KEY, overrides);
+
+export const loadShootGrouping =
+  async (): Promise<ShootGroupingMode | null> => {
+    const stored = await readRaw<string>(SHOOT_GROUPING_KEY);
+    return stored === 'date' || stored === 'similarity' ? stored : null;
+  };
+
+export const saveShootGrouping = (mode: ShootGroupingMode | null) =>
+  mode === null
+    ? removeRaw([SHOOT_GROUPING_KEY])
+    : writeRaw(SHOOT_GROUPING_KEY, mode);
 
 export const loadAllDatasets = async (): Promise<
   Partial<Record<StockId, Dataset>>

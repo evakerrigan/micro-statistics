@@ -13,6 +13,7 @@ import {
 import { formatDate, formatMoney, formatPercent } from '@/utils/format';
 import { useAssetMatches } from '../hooks/use-asset-matches';
 import { useImageHashes } from '../hooks/use-image-hashes';
+import { useShootGrouping } from '../hooks/use-shoot-grouping';
 import { combineAllStats, STOCK_NAME_KEYS } from '../utils/combine';
 import { matchAcrossStocks } from '../utils/match-assets';
 import { licenseLabel } from '../utils/shoot-labels';
@@ -62,6 +63,8 @@ export const AllStatsView = ({
   const { t } = useI18n();
   const [tab, setTab] = useState<TabId>('photos');
   const assetMatches = useAssetMatches();
+  const grouping = useShootGrouping();
+  const useSimilarity = grouping.value === 'similarity';
 
   const hashInputs = useMemo(
     () =>
@@ -80,6 +83,7 @@ export const AllStatsView = ({
   } = useImageHashes(hashInputs, hashInputs.length > 0);
 
   const effectiveDatasets = useMemo(() => {
+    if (!useSimilarity) return datasets;
     const activeHashes = hashesReady ? hashes : {};
     const next: Partial<Record<StockId, Dataset>> = {};
     for (const stock of STOCK_IDS) {
@@ -91,7 +95,7 @@ export const AllStatsView = ({
       };
     }
     return next;
-  }, [datasets, hashesReady, hashes]);
+  }, [datasets, useSimilarity, hashesReady, hashes]);
 
   const combined = useMemo(
     () =>
@@ -338,12 +342,14 @@ export const AllStatsView = ({
               formatColumn={stockLabel}
             />
           )}
-          {tab === 'shoots' && (
+          {tab === 'shoots' && grouping.ready && (
             <ShootsTable
               stock="all"
               shoots={combined.shoots}
               stocks={combined.activeStocks}
               readOnly
+              groupingMode={grouping.value}
+              onGroupingModeChange={(mode) => grouping.update(() => mode)}
             />
           )}
           {tab === 'photos' && (

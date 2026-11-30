@@ -169,6 +169,15 @@ export const en = {
   'shoots.col.soldShort': 'Sold',
   'shoots.col.perPhoto': 'Per file',
   'shoots.empty': 'No shoots yet.',
+  'shoots.groupingLabel': 'Group shoots:',
+  'shoots.groupingPromptTitle': 'How should shoots be grouped?',
+  'shoots.groupingPromptHint':
+    'Choose a grouping mode to display the shoots table. You can switch it anytime later.',
+  'shoots.groupByDate': 'By upload date',
+  'shoots.groupByDateHint': 'Fast — best if you upload one shoot on one day.',
+  'shoots.groupBySimilarity': 'By similar photos',
+  'shoots.groupBySimilarityHint':
+    'Groups similar shots uploaded across different days (loads thumbnail hashes).',
   'shoots.badgeManual': 'own',
   'shoots.sub.upload': 'Uploaded {date}',
   'shoots.sub.uploadDate': 'Upload date',
@@ -440,6 +449,16 @@ export const ru: Messages = {
   'shoots.col.soldShort': 'Продано',
   'shoots.col.perPhoto': 'На 1 файл',
   'shoots.empty': 'Съёмок пока нет.',
+  'shoots.groupingLabel': 'Группировка:',
+  'shoots.groupingPromptTitle': 'Как группировать съёмки?',
+  'shoots.groupingPromptHint':
+    'Выберите способ группировки, чтобы показать таблицу. Переключить режим можно в любой момент.',
+  'shoots.groupByDate': 'По дню загрузки',
+  'shoots.groupByDateHint':
+    'Быстро — подходит, если вы грузите 1 съёмку в 1 день.',
+  'shoots.groupBySimilarity': 'По похожести фото',
+  'shoots.groupBySimilarityHint':
+    'Объединяет похожие кадры, загруженные в разные дни (сравнивает превью).',
   'shoots.badgeManual': 'своя',
   'shoots.sub.upload': 'Загрузка {date}',
   'shoots.sub.uploadDate': 'Дата загрузки',

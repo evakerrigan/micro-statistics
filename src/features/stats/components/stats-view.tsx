@@ -5,6 +5,7 @@ import type { Dataset, StockId } from '@/types/stock';
 import { formatMoney, formatPercent } from '@/utils/format';
 import { useImageHashes } from '../hooks/use-image-hashes';
 import { useManualShoots } from '../hooks/use-manual-shoots';
+import { useShootGrouping } from '../hooks/use-shoot-grouping';
 import { useShootMerges } from '../hooks/use-shoot-merges';
 import { useShootNames } from '../hooks/use-shoot-names';
 import { buildStats } from '../utils/aggregate';
@@ -44,22 +45,31 @@ export const StatsView = ({
 }: StatsViewProps) => {
   const { t } = useI18n();
   const [tab, setTab] = useState<TabId>('photos');
+  const grouping = useShootGrouping();
+  const useSimilarity = grouping.value === 'similarity';
   const hashInputs = useMemo(
-    () => collectHashInputs(dataset, stock),
-    [dataset, stock]
+    () => (useSimilarity ? collectHashInputs(dataset, stock) : []),
+    [dataset, stock, useSimilarity]
   );
   const {
     hashes,
     ready: hashesReady,
     status: hashStatus,
-  } = useImageHashes(hashInputs, true);
+  } = useImageHashes(hashInputs, useSimilarity);
 
   const effectiveDataset = useMemo(
-    () => ({
-      ...dataset,
-      shoots: buildSimilarityShoots(dataset, hashesReady ? hashes : {}, stock),
-    }),
-    [dataset, stock, hashesReady, hashes]
+    () =>
+      useSimilarity
+        ? {
+            ...dataset,
+            shoots: buildSimilarityShoots(
+              dataset,
+              hashesReady ? hashes : {},
+              stock
+            ),
+          }
+        : dataset,
+    [dataset, stock, useSimilarity, hashesReady, hashes]
   );
 
   const manual = useManualShoots(stock);
@@ -76,7 +86,8 @@ export const StatsView = ({
       ),
     [effectiveDataset, manual.value, merges.value, shootNames.value, stock]
   );
-  const ready = manual.ready && merges.ready && shootNames.ready;
+  const ready =
+    manual.ready && merges.ready && shootNames.ready && grouping.ready;
   const yearsCount = useMemo(
     () => buildYears(stats.shoots).length,
     [stats.shoots]
@@ -233,6 +244,8 @@ export const StatsView = ({
           onMergeShoot={merges.merge}
           onUnmergeShoot={merges.unmerge}
           onRenameShoot={shootNames.rename}
+          groupingMode={grouping.value}
+          onGroupingModeChange={(mode) => grouping.update(() => mode)}
         />
       )}
       {tab === 'photos' && (

@@ -5,6 +5,7 @@ import {
   MOBILE_QUERY,
   useMediaQuery,
 } from '@/hooks/use-media-query';
+import type { ShootGroupingMode } from '@/lib/storage';
 import type { ManualShoot, StockId } from '@/types/stock';
 import { formatDate, formatDuration, formatMoney } from '@/utils/format';
 import type { ManualShootsUpdate } from '../hooks/use-manual-shoots';
@@ -44,6 +45,8 @@ type ShootsTableProps = {
   onUnmergeShoot?: (source: string) => void;
   onRenameShoot?: (key: string, title: string) => void;
   readOnly?: boolean;
+  groupingMode?: ShootGroupingMode | null;
+  onGroupingModeChange?: (mode: ShootGroupingMode) => void;
 };
 
 const shootStockOf = (shootKey: string): string => shootKey.split(':')[0] ?? '';
@@ -59,6 +62,8 @@ export const ShootsTable = ({
   onUnmergeShoot,
   onRenameShoot,
   readOnly,
+  groupingMode,
+  onGroupingModeChange,
 }: ShootsTableProps) => {
   const { t } = useI18n();
   const compact = useMediaQuery(COMPACT_QUERY);
@@ -121,9 +126,81 @@ export const ShootsTable = ({
   const header = { sortKey, direction, onSort: toggle };
   const columnCount = 7 + licenseColumnCount(columns, compact);
 
+  if (onGroupingModeChange && !groupingMode) {
+    return (
+      <div className={shootStyles.groupingPrompt}>
+        <h3 className={shootStyles.groupingPrompt__title}>
+          {t('shoots.groupingPromptTitle')}
+        </h3>
+        <p className={shootStyles.groupingPrompt__hint}>
+          {t('shoots.groupingPromptHint')}
+        </p>
+        <div className={shootStyles.groupingPrompt__options}>
+          <button
+            type="button"
+            className={shootStyles.groupingCard}
+            onClick={() => onGroupingModeChange('date')}
+          >
+            <span className={shootStyles.groupingCard__title}>
+              {t('shoots.groupByDate')}
+            </span>
+            <span className={shootStyles.groupingCard__desc}>
+              {t('shoots.groupByDateHint')}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={shootStyles.groupingCard}
+            onClick={() => onGroupingModeChange('similarity')}
+          >
+            <span className={shootStyles.groupingCard__title}>
+              {t('shoots.groupBySimilarity')}
+            </span>
+            <span className={shootStyles.groupingCard__desc}>
+              {t('shoots.groupBySimilarityHint')}
+            </span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const groupingBar = onGroupingModeChange && groupingMode && (
+    <div className={shootStyles.groupingBar}>
+      <span className={shootStyles.groupingLabel}>
+        {t('shoots.groupingLabel')}
+      </span>
+      <div className={shootStyles.groupingFilters} role="group">
+        <button
+          type="button"
+          className={`${shootStyles.groupingBtn} ${groupingMode === 'date' ? shootStyles.groupingBtnActive : ''}`}
+          aria-pressed={groupingMode === 'date'}
+          onClick={() => {
+            onGroupingModeChange('date');
+            setPage(1);
+          }}
+        >
+          {t('shoots.groupByDate')}
+        </button>
+        <button
+          type="button"
+          className={`${shootStyles.groupingBtn} ${groupingMode === 'similarity' ? shootStyles.groupingBtnActive : ''}`}
+          aria-pressed={groupingMode === 'similarity'}
+          onClick={() => {
+            onGroupingModeChange('similarity');
+            setPage(1);
+          }}
+        >
+          {t('shoots.groupBySimilarity')}
+        </button>
+      </div>
+    </div>
+  );
+
   if (mobile) {
     return (
       <>
+        {groupingBar}
         <ShootCards
           stock={stock}
           shoots={paged}
@@ -149,6 +226,7 @@ export const ShootsTable = ({
 
   return (
     <>
+      {groupingBar}
       <TableWrap>
         <table
           className={`${styles.table} ${isDenseLicenseTable(columns, compact) ? styles.table__dense : ''}`}
