@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { useI18n } from '@/hooks/use-i18n';
 import {
   COMPACT_QUERY,
@@ -34,11 +34,17 @@ type PhotosTableProps = {
   photos: PhotoStat[];
   shoots: ShootStat[];
   licenses: string[];
+  toolbarEnd?: ReactNode;
 };
 
 type MediaFilter = 'all' | MediaKind;
 
-export const PhotosTable = ({ photos, shoots, licenses }: PhotosTableProps) => {
+export const PhotosTable = ({
+  photos,
+  shoots,
+  licenses,
+  toolbarEnd,
+}: PhotosTableProps) => {
   const { t } = useI18n();
   const compact = useMediaQuery(COMPACT_QUERY);
   const mobile = useMediaQuery(MOBILE_QUERY);
@@ -142,6 +148,9 @@ export const PhotosTable = ({ photos, shoots, licenses }: PhotosTableProps) => {
               </button>
             ))}
           </div>
+        )}
+        {toolbarEnd && (
+          <div className={photoStyles.toolbarEnd}>{toolbarEnd}</div>
         )}
       </div>
 

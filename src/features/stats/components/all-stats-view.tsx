@@ -16,6 +16,11 @@ import { useImageHashes } from '../hooks/use-image-hashes';
 import { useShootGrouping } from '../hooks/use-shoot-grouping';
 import { combineAllStats, STOCK_NAME_KEYS } from '../utils/combine';
 import { matchAcrossStocks } from '../utils/match-assets';
+import {
+  buildRecentFeed,
+  cutoffDateIso,
+  filterDatasetSince,
+} from '../utils/recent-sales';
 import { licenseLabel } from '../utils/shoot-labels';
 import {
   buildSimilarityShoots,
@@ -24,6 +29,7 @@ import {
 import { buildYears, countCalendarYears } from '../utils/years';
 import { MergedPhotosTable } from './merged-photos-table';
 import { MonthsView } from './months-view';
+import { RecentSalesView } from './recent-sales-view';
 import { ShootsTable } from './shoots-table';
 import { YearsView } from './years-view';
 import allStyles from './all-stats-view.module.scss';
@@ -37,13 +43,15 @@ type AllStatsViewProps = {
 };
 
 const TABS: {
-  id: 'shoots' | 'photos' | 'months' | 'years';
+  id: 'shoots' | 'photos' | 'months' | 'years' | 'recentTop' | 'recentFeed';
   label: MessageKey;
 }[] = [
   { id: 'photos', label: 'tabs.photos' },
   { id: 'shoots', label: 'tabs.shoots' },
   { id: 'months', label: 'tabs.months' },
   { id: 'years', label: 'tabs.years' },
+  { id: 'recentTop', label: 'tabs.recentTop' },
+  { id: 'recentFeed', label: 'tabs.recentFeed' },
 ];
 
 type TabId = (typeof TABS)[number]['id'];
@@ -159,6 +167,50 @@ export const AllStatsView = ({
     () => buildYears(combined.shoots).length,
     [combined.shoots]
   );
+
+  const recentCutoff = useMemo(() => cutoffDateIso(30), []);
+  const recentDatasets = useMemo(() => {
+    const next: Partial<Record<StockId, Dataset>> = {};
+    for (const stock of STOCK_IDS) {
+      const ds = effectiveDatasets[stock];
+      if (ds) next[stock] = filterDatasetSince(ds, recentCutoff);
+    }
+    return next;
+  }, [effectiveDatasets, recentCutoff]);
+
+  const recentFeed = useMemo(
+    () => buildRecentFeed(recentDatasets, recentCutoff),
+    [recentDatasets, recentCutoff]
+  );
+
+  const recentCombined = useMemo(
+    () =>
+      combineAllStats(
+        recentDatasets,
+        manualByStock,
+        mergesByStock,
+        namesByStock,
+        t
+      ),
+    [recentDatasets, manualByStock, mergesByStock, namesByStock, t]
+  );
+
+  const recentMergedPhotos = useMemo(
+    () =>
+      matchAcrossStocks(
+        recentCombined.photoParts,
+        hashesReady ? hashes : {},
+        assetMatches.ready ? assetMatches.value : { links: [], unlinks: [] }
+      ),
+    [
+      recentCombined.photoParts,
+      hashesReady,
+      hashes,
+      assetMatches.ready,
+      assetMatches.value,
+    ]
+  );
+
   const tabCounts: Record<TabId, string | number> = {
     photos: deduped.publishedPhotos
       ? `${mergedPhotos.length}/${deduped.publishedPhotos}`
@@ -166,6 +218,8 @@ export const AllStatsView = ({
     shoots: combined.shoots.length,
     months: `${countCalendarYears(combined.months)}/${combined.months.length}`,
     years: yearsCount,
+    recentTop: recentMergedPhotos.length,
+    recentFeed: recentFeed.totalCount,
   };
   const stockLabel = (key: string) =>
     key in STOCK_NAME_KEYS ? t(STOCK_NAME_KEYS[key as StockId]) : key;
@@ -361,6 +415,32 @@ export const AllStatsView = ({
               onRetryHashes={retryHashes}
               onLinkAssets={assetMatches.linkAssets}
               onUnlinkGroup={assetMatches.unlinkGroup}
+            />
+          )}
+          {tab === 'recentTop' && (
+            <RecentSalesView
+              mode="top"
+              datasets={recentDatasets}
+              showStockColumn
+              renderTop={(summary) => (
+                <MergedPhotosTable
+                  rows={recentMergedPhotos}
+                  stocks={combined.activeStocks}
+                  hashes={hashes}
+                  hashStatus={hashStatus}
+                  onRetryHashes={retryHashes}
+                  onLinkAssets={assetMatches.linkAssets}
+                  onUnlinkGroup={assetMatches.unlinkGroup}
+                  toolbarEnd={summary}
+                />
+              )}
+            />
+          )}
+          {tab === 'recentFeed' && (
+            <RecentSalesView
+              mode="feed"
+              datasets={recentDatasets}
+              showStockColumn
             />
           )}
           {tab === 'years' && (

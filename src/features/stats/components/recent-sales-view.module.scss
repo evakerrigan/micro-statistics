@@ -1,0 +1,60 @@
+@use '../../../styles/variables' as *;
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: $spacing-md;
+  flex-wrap: wrap;
+  margin-bottom: $spacing-md;
+}
+
+.summary {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: $color-text-secondary;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.amount {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: $color-text;
+  background: $color-revenue-bg;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.modes {
+  display: inline-flex;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+  overflow: hidden;
+  background: $color-surface;
+}
+
+.modeBtn {
+  padding: 5px 12px;
+  font-size: 13px;
+  background: transparent;
+  border: 0;
+  color: $color-text-secondary;
+  cursor: pointer;
+
+  & + & {
+    border-left: 1px solid $color-border;
+  }
+
+  &:hover {
+    background: $color-row-hover;
+  }
+}
+
+.modeBtnActive {
+  background: $color-row-hover;
+  color: $color-text;
+  font-weight: 500;
+}

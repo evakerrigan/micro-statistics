@@ -10,6 +10,11 @@ import { useShootMerges } from '../hooks/use-shoot-merges';
 import { useShootNames } from '../hooks/use-shoot-names';
 import { buildStats } from '../utils/aggregate';
 import { STOCK_NAME_KEYS } from '../utils/combine';
+import {
+  buildRecentFeed,
+  cutoffDateIso,
+  filterDatasetSince,
+} from '../utils/recent-sales';
 import { licenseLabel } from '../utils/shoot-labels';
 import {
   buildSimilarityShoots,
@@ -18,6 +23,7 @@ import {
 import { buildYears, countCalendarYears } from '../utils/years';
 import { MonthsView } from './months-view';
 import { PhotosTable } from './photos-table';
+import { RecentSalesView } from './recent-sales-view';
 import { ShootsTable } from './shoots-table';
 import styles from './stats-view.module.scss';
 import { YearsView } from './years-view';
@@ -28,13 +34,15 @@ type StatsViewProps = {
 };
 
 const TABS: {
-  id: 'shoots' | 'photos' | 'months' | 'years';
+  id: 'shoots' | 'photos' | 'months' | 'years' | 'recentTop' | 'recentFeed';
   label: MessageKey;
 }[] = [
   { id: 'photos', label: 'tabs.photos' },
   { id: 'shoots', label: 'tabs.shoots' },
   { id: 'months', label: 'tabs.months' },
   { id: 'years', label: 'tabs.years' },
+  { id: 'recentTop', label: 'tabs.recentTop' },
+  { id: 'recentFeed', label: 'tabs.recentFeed' },
 ];
 
 type TabId = (typeof TABS)[number]['id'];
@@ -93,6 +101,27 @@ export const StatsView = ({
     [stats.shoots]
   );
 
+  const recentCutoff = useMemo(() => cutoffDateIso(30), []);
+  const recentDataset = useMemo(
+    () => filterDatasetSince(effectiveDataset, recentCutoff),
+    [effectiveDataset, recentCutoff]
+  );
+  const recentFeed = useMemo(
+    () => buildRecentFeed({ [stock]: recentDataset }, recentCutoff),
+    [stock, recentDataset, recentCutoff]
+  );
+  const recentStats = useMemo(
+    () =>
+      buildStats(
+        recentDataset,
+        manual.value,
+        merges.value,
+        shootNames.value,
+        stock
+      ),
+    [recentDataset, manual.value, merges.value, shootNames.value, stock]
+  );
+
   // Wait for user customizations, so «No shoot» or old names don't flash on load.
   if (!ready) return null;
 
@@ -107,6 +136,8 @@ export const StatsView = ({
     shoots: stats.shoots.length,
     months: `${countCalendarYears(stats.months)}/${stats.months.length}`,
     years: yearsCount,
+    recentTop: recentStats.photos.length,
+    recentFeed: recentFeed.totalCount,
   };
 
   return (
@@ -254,6 +285,23 @@ export const StatsView = ({
           shoots={stats.shoots}
           licenses={stats.assetLicenses}
         />
+      )}
+      {tab === 'recentTop' && (
+        <RecentSalesView
+          mode="top"
+          datasets={{ [stock]: recentDataset }}
+          renderTop={(summary) => (
+            <PhotosTable
+              photos={recentStats.photos}
+              shoots={recentStats.shoots}
+              licenses={recentStats.assetLicenses}
+              toolbarEnd={summary}
+            />
+          )}
+        />
+      )}
+      {tab === 'recentFeed' && (
+        <RecentSalesView mode="feed" datasets={{ [stock]: recentDataset }} />
       )}
       {tab === 'months' && (
         <MonthsView

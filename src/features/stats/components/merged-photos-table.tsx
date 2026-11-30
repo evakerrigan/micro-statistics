@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/hooks/use-i18n';
 import {
@@ -45,6 +45,7 @@ type MergedPhotosTableProps = {
   onRetryHashes: () => void;
   onLinkAssets: (uidA: string, uidB: string) => void;
   onUnlinkGroup: (uids: string[]) => void;
+  toolbarEnd?: ReactNode;
 };
 
 type MediaFilter = 'all' | MediaKind;
@@ -76,6 +77,7 @@ export const MergedPhotosTable = ({
   onRetryHashes,
   onLinkAssets,
   onUnlinkGroup,
+  toolbarEnd,
 }: MergedPhotosTableProps) => {
   const { t } = useI18n();
   const compact = useMediaQuery(COMPACT_QUERY);
@@ -239,6 +241,9 @@ export const MergedPhotosTable = ({
               </>
             )}
           </span>
+        )}
+        {toolbarEnd && (
+          <div className={photoStyles.toolbarEnd}>{toolbarEnd}</div>
         )}
       </div>
 
@@ -532,6 +537,7 @@ type MatchRowDetailsProps = {
   stockLabel: (stock: string) => string;
   onLinkAssets: (uidA: string, uidB: string) => void;
   onUnlinkGroup: (uids: string[]) => void;
+  toolbarEnd?: ReactNode;
 };
 
 const MatchRowDetails = ({
