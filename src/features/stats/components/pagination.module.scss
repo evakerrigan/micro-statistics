@@ -3,14 +3,61 @@
 .pagination {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: $spacing-md;
-  margin-top: $spacing-md;
+  justify-content: center;
+  gap: 6px;
+  margin-top: $spacing-lg;
   flex-wrap: wrap;
+}
 
-  &__info {
-    color: $color-text-secondary;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
+.pagination__arrow,
+.pagination__page {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: $color-text;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background 0.15s ease;
+
+  &:hover:not(:disabled) {
+    background: $color-row-hover;
   }
+
+  &:disabled {
+    color: $color-text-muted;
+    cursor: default;
+    opacity: 0.55;
+  }
+}
+
+.pagination__pageActive {
+  border-color: $color-chart;
+  color: $color-chart;
+  font-weight: 600;
+  background: $color-surface;
+
+  &:hover:not(:disabled) {
+    background: $color-surface;
+  }
+}
+
+.pagination__ellipsis {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 32px;
+  color: $color-text-muted;
+  font-size: 14px;
+  user-select: none;
 }
