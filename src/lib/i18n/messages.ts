@@ -88,7 +88,7 @@ export const en = {
   'sync.adobeErrorFormat':
     'Adobe Stock returned unexpected data — the site may have changed. Please tell the author.',
   'sync.istockErrorAuthAccount':
-    'Getty Account Management returned no data. Make sure you are logged in at accountmanagement.gettyimages.com.',
+    'Getty Account Management returned no data. Open https://accountmanagement.gettyimages.com/Reports/Export, log in, and make sure that exact URL stays in the address bar.',
   'sync.istockErrorAuthEsp':
     'Getty ESP returned no data. Make sure you are logged in at esp.gettyimages.com.',
   'sync.istockErrorHttp': 'iStock / Getty responded with error {status}.',
@@ -390,7 +390,7 @@ export const ru: Messages = {
   'sync.adobeErrorFormat':
     'Ответ Adobe Stock выглядит не так, как ожидалось — возможно, сайт изменился. Напишите, пожалуйста, автору.',
   'sync.istockErrorAuthAccount':
-    'Getty Account Management не вернул данные. Проверьте, что вы вошли на accountmanagement.gettyimages.com.',
+    'Getty Account Management не вернул данные. Откройте https://accountmanagement.gettyimages.com/Reports/Export, войдите в аккаунт и проверьте в адресной строке, что открыт именно этот адрес.',
   'sync.istockErrorAuthEsp':
     'Getty ESP не вернул данные. Проверьте, что вы вошли на esp.gettyimages.com.',
   'sync.istockErrorHttp': 'iStock / Getty ответил ошибкой {status}.',

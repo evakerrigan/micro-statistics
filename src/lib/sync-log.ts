@@ -12,6 +12,16 @@ const entries: SyncLogEntry[] = [];
 
 const timeNow = () => new Date().toTimeString().slice(0, 8);
 
+export const safeUrlPath = (rawUrl: string | undefined): string => {
+  if (!rawUrl) return 'empty';
+  try {
+    const u = new URL(rawUrl);
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return 'invalid-url';
+  }
+};
+
 export const logSyncEvent = (
   message: string,
   stock?: StockId,

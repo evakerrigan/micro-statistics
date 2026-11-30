@@ -15,7 +15,7 @@ import {
   throwIfAborted,
   WAF_BACKOFF_MS,
 } from './request-pacing';
-import { logSyncEvent } from './sync-log';
+import { logSyncEvent, safeUrlPath } from './sync-log';
 
 export const SHUTTERSTOCK_ORIGIN = 'https://submit.shutterstock.com';
 const SHUTTERSTOCK_TAB_PATH = '/en/dashboard';
@@ -106,6 +106,11 @@ export const openShutterstockSession = async (
       !loaded.url?.startsWith(`${SHUTTERSTOCK_ORIGIN}/`) ||
       isLoginUrl(loaded.url)
     ) {
+      logSyncEvent(
+        `auth redirect -> ${safeUrlPath(loaded.url)}`,
+        'shutterstock',
+        'connect'
+      );
       await chrome.tabs.remove(tabId);
       throw new ShutterstockAuthError();
     }

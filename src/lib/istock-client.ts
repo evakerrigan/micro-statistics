@@ -15,7 +15,7 @@ import {
   throwIfAborted,
   WAF_BACKOFF_MS,
 } from './request-pacing';
-import { logSyncEvent } from './sync-log';
+import { logSyncEvent, safeUrlPath } from './sync-log';
 
 export const GETTY_ACCOUNT_ORIGIN = 'https://accountmanagement.gettyimages.com';
 const GETTY_ACCOUNT_TAB_PATH = '/Reports/Export';
@@ -102,6 +102,11 @@ const openOrReuseTab = async (
   await waitForTabLoad(tabId);
   const loaded = await chrome.tabs.get(tabId);
   if (!loaded.url?.startsWith(`${origin}/`) || isLoginUrl(loaded.url)) {
+    logSyncEvent(
+      `auth redirect (${source}) -> ${safeUrlPath(loaded.url)}`,
+      'istock',
+      'connect'
+    );
     await chrome.tabs.remove(tabId);
     throw new IstockAuthError(source);
   }

@@ -14,7 +14,7 @@ import {
   throwIfAborted,
   WAF_BACKOFF_MS,
 } from './request-pacing';
-import { logSyncEvent } from './sync-log';
+import { logSyncEvent, safeUrlPath } from './sync-log';
 
 export const ADOBE_ORIGIN = 'https://contributor.stock.adobe.com';
 const ADOBE_TAB_PATH = '/portfolio';
@@ -114,6 +114,11 @@ export const openAdobeSession = async (
     const loaded = await chrome.tabs.get(tabId);
     tabUrl = loaded.url;
     if (!loaded.url?.startsWith(`${ADOBE_ORIGIN}/`) || isLoginUrl(loaded.url)) {
+      logSyncEvent(
+        `auth redirect -> ${safeUrlPath(loaded.url)}`,
+        'adobe',
+        'connect'
+      );
       await chrome.tabs.remove(tabId);
       throw new AdobeAuthError();
     }
