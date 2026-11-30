@@ -24,6 +24,7 @@ const ASSET_META_BASE = 'assetMeta';
 const IMAGE_HASHES_KEY = 'all:imageHashes';
 const ASSET_MATCH_OVERRIDES_KEY = 'all:assetMatches';
 const SHOOT_GROUPING_KEY = 'all:shootGrouping';
+const AUTO_HASH_KEY = 'all:autoHash';
 
 export type ShootGroupingMode = 'date' | 'similarity';
 
@@ -174,6 +175,14 @@ export const saveShootGrouping = (mode: ShootGroupingMode | null) =>
   mode === null
     ? removeRaw([SHOOT_GROUPING_KEY])
     : writeRaw(SHOOT_GROUPING_KEY, mode);
+
+export const loadAutoHash = async (): Promise<boolean> => {
+  const stored = await readRaw<boolean>(AUTO_HASH_KEY);
+  return stored !== false;
+};
+
+export const saveAutoHash = (enabled: boolean) =>
+  writeRaw(AUTO_HASH_KEY, enabled);
 
 export const loadAllDatasets = async (): Promise<
   Partial<Record<StockId, Dataset>>

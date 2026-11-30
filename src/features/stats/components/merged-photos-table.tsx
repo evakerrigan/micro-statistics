@@ -42,6 +42,8 @@ type MergedPhotosTableProps = {
   stocks: StockId[];
   hashes: Record<string, ImageFingerprint>;
   hashStatus: HashStatus;
+  autoHashEnabled?: boolean;
+  onToggleAutoHash?: () => void;
   onRetryHashes: () => void;
   onLinkAssets: (uidA: string, uidB: string) => void;
   onUnlinkGroup: (uids: string[]) => void;
@@ -74,6 +76,8 @@ export const MergedPhotosTable = ({
   stocks,
   hashes,
   hashStatus,
+  autoHashEnabled = true,
+  onToggleAutoHash,
   onRetryHashes,
   onLinkAssets,
   onUnlinkGroup,
@@ -209,7 +213,23 @@ export const MergedPhotosTable = ({
         )}
         {stocks.length > 1 && (
           <span className={photoStyles.hashStatus} role="status">
-            {hashStatus.running ? (
+            {!autoHashEnabled ? (
+              <>
+                {t('all.matchingDisabled')}
+                {onToggleAutoHash && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      className={photoStyles.hashRetry}
+                      onClick={onToggleAutoHash}
+                    >
+                      {t('all.matchingEnable')}
+                    </button>
+                  </>
+                )}
+              </>
+            ) : hashStatus.running ? (
               <>
                 <span className={photoStyles.hashSpinner} aria-hidden="true" />
                 {hashStatus.total > 0
@@ -218,6 +238,18 @@ export const MergedPhotosTable = ({
                       total: hashStatus.total,
                     })
                   : t('sync.loading')}
+                {onToggleAutoHash && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      className={photoStyles.hashRetry}
+                      onClick={onToggleAutoHash}
+                    >
+                      {t('all.matchingStop')}
+                    </button>
+                  </>
+                )}
               </>
             ) : (
               <>

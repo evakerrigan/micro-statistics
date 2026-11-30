@@ -91,7 +91,11 @@ const errorMessage = (error: unknown, stock: SyncableStock, t: Translate) => {
       : t('sync.istockErrorHttp', { status: error.status });
   }
   void stock;
-  return error instanceof Error ? error.message : String(error);
+  const msg = error instanceof Error ? error.message : String(error);
+  if (/failed to fetch|networkerror|no tab with id|tab was closed/i.test(msg)) {
+    return t('sync.errorNetwork');
+  }
+  return msg;
 };
 
 const formatDurationMs = (ms: number): string => {

@@ -129,6 +129,16 @@ export const StatsView = ({
     Math.round((stats.shutterstockTotal - stats.revenue) * 100) / 100;
   const matchedShoots = stats.shoots.filter((s) => s.kind !== 'unmatched');
   const unmatched = stats.shoots.find((s) => s.kind === 'unmatched');
+  const adobeHistorical =
+    stock === 'adobe'
+      ? dataset.otherSales.reduce(
+          (acc, s) =>
+            s.license === 'adobe_historical'
+              ? { count: acc.count + s.count, amount: acc.amount + s.amount }
+              : acc,
+          { count: 0, amount: 0 }
+        )
+      : null;
   const tabCounts: Record<TabId, string | number> = {
     photos: stats.publishedPhotos
       ? `${stats.photos.length}/${stats.publishedPhotos}`
@@ -236,6 +246,16 @@ export const StatsView = ({
           })}
         </p>
       )}
+      {adobeHistorical &&
+        (adobeHistorical.count > 0 ||
+          Math.abs(adobeHistorical.amount) >= 0.01) && (
+          <p className={styles.notice}>
+            {t('stats.adobeHistorical', {
+              count: adobeHistorical.count,
+              amount: formatMoney(adobeHistorical.amount),
+            })}
+          </p>
+        )}
 
       <div className={styles.tabs} role="tablist">
         {TABS.map((item) => (

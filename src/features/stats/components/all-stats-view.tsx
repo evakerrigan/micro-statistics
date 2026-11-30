@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useI18n } from '@/hooks/use-i18n';
 import type { MessageKey } from '@/lib/i18n';
+import { loadAutoHash, saveAutoHash } from '@/lib/storage';
 import {
   type Dataset,
   type ManualShoot,
@@ -14,6 +15,7 @@ import { formatDate, formatMoney, formatPercent } from '@/utils/format';
 import { useAssetMatches } from '../hooks/use-asset-matches';
 import { useImageHashes } from '../hooks/use-image-hashes';
 import { useShootGrouping } from '../hooks/use-shoot-grouping';
+import { useStoredState } from '../hooks/use-stored-state';
 import { combineAllStats, STOCK_NAME_KEYS } from '../utils/combine';
 import { matchAcrossStocks } from '../utils/match-assets';
 import {
@@ -72,6 +74,7 @@ export const AllStatsView = ({
   const [tab, setTab] = useState<TabId>('photos');
   const assetMatches = useAssetMatches();
   const grouping = useShootGrouping();
+  const autoHash = useStoredState(loadAutoHash, saveAutoHash, true);
   const useSimilarity = grouping.value === 'similarity';
 
   const hashInputs = useMemo(
@@ -88,7 +91,10 @@ export const AllStatsView = ({
     ready: hashesReady,
     status: hashStatus,
     retry: retryHashes,
-  } = useImageHashes(hashInputs, hashInputs.length > 0);
+  } = useImageHashes(
+    hashInputs,
+    autoHash.ready && autoHash.value && hashInputs.length > 0
+  );
 
   const effectiveDatasets = useMemo(() => {
     if (!useSimilarity) return datasets;
@@ -412,6 +418,8 @@ export const AllStatsView = ({
               stocks={combined.activeStocks}
               hashes={hashes}
               hashStatus={hashStatus}
+              autoHashEnabled={autoHash.value}
+              onToggleAutoHash={() => autoHash.update((v) => !v)}
               onRetryHashes={retryHashes}
               onLinkAssets={assetMatches.linkAssets}
               onUnlinkGroup={assetMatches.unlinkGroup}
@@ -428,6 +436,8 @@ export const AllStatsView = ({
                   stocks={combined.activeStocks}
                   hashes={hashes}
                   hashStatus={hashStatus}
+                  autoHashEnabled={autoHash.value}
+                  onToggleAutoHash={() => autoHash.update((v) => !v)}
                   onRetryHashes={retryHashes}
                   onLinkAssets={assetMatches.linkAssets}
                   onUnlinkGroup={assetMatches.unlinkGroup}

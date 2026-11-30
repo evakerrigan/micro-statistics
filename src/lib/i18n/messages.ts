@@ -37,6 +37,9 @@ export const en = {
   'all.matchingDoneNone': 'Cross-stock check finished · no matches',
   'all.matchingPartial': '{n} previews could not be loaded',
   'all.matchingRetry': 'Retry',
+  'all.matchingStop': 'Disable',
+  'all.matchingDisabled': 'Auto preview matching is off',
+  'all.matchingEnable': 'Enable',
   'all.matchingTabHint': 'Matching identical files across stocks…',
   'all.matchedCount': 'Matched across stocks: {n}',
   'all.unlinkFile': 'Separate',
@@ -60,6 +63,8 @@ export const en = {
     'Stock rate-limited (403) — waiting {time} before resuming',
   'sync.errorRateLimit':
     'The stock temporarily blocked frequent requests (403). Progress is saved — wait a bit and click “Resume”.',
+  'sync.errorNetwork':
+    'Connection lost or the stock tab was closed. Progress is saved — check your internet and click “Resume”.',
   'sync.copyReport': 'Copy error report',
   'sync.reportCopied': 'Copied',
   'sync.updatedAt': 'Updated {date} at {time}',
@@ -333,6 +338,9 @@ export const ru: Messages = {
   'all.matchingDoneNone': 'Проверка завершена · совпадений нет',
   'all.matchingPartial': 'не удалось загрузить превью: {n}',
   'all.matchingRetry': 'Повторить',
+  'all.matchingStop': 'Отключить',
+  'all.matchingDisabled': 'Авто-поиск по превью выключен',
+  'all.matchingEnable': 'Включить',
   'all.matchingTabHint': 'Идёт сверка одинаковых файлов между стоками…',
   'all.matchedCount': 'Объединено со всех стоков: {n}',
   'all.unlinkFile': 'Разделить',
@@ -356,6 +364,8 @@ export const ru: Messages = {
     'Ограничение стока (403) — пауза {time} перед продолжением',
   'sync.errorRateLimit':
     'Сток временно ограничил частые запросы (ошибка 403). Прогресс сохранён — подождите немного и нажмите «Продолжить».',
+  'sync.errorNetwork':
+    'Пропало соединение или была закрыта вкладка стока. Прогресс сохранён — проверьте интернет и нажмите «Продолжить».',
   'sync.copyReport': 'Скопировать отчёт об ошибке',
   'sync.reportCopied': 'Скопировано',
   'sync.updatedAt': 'Данные обновлены {date} в {time}',
