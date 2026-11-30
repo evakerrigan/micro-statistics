@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AllStatsView } from '@/features/stats';
 import { ClearData } from '@/features/sync';
+import { useI18n } from '@/hooks/use-i18n';
 import {
   loadAllDatasets,
   loadManualShoots,
@@ -25,6 +26,7 @@ type AllState = {
 };
 
 export const AllRoute = () => {
+  const { t } = useI18n();
   const [state, setState] = useState<AllState | null>(null);
 
   useEffect(() => {
@@ -53,7 +55,9 @@ export const AllRoute = () => {
 
   return (
     <div className={styles.dashboard}>
-      {state && (
+      {state === null ? (
+        <p>{t('all.loading')}</p>
+      ) : (
         <AllStatsView
           datasets={state.datasets}
           manualByStock={state.manualByStock}

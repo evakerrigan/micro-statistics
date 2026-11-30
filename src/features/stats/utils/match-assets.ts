@@ -141,18 +141,44 @@ export const matchAcrossStocks = (
     }
   }
 
-  // Precompute normalized headlines, token sets, and per-stock title counts.
+  // Precompute normalized headlines, token sets, per-stock title counts,
+  // and inverted token indexes so near-dup checks & matching stay fast on 10k+ items.
   const normTitles = new Map<string, string>();
   const tokenSets = new Map<string, Set<string>>();
   const titleCounts = new Map<string, number>();
+  const sameStockByToken = new Map<string, StockPhotoPart[]>();
+  const crossByNormTitle = new Map<string, StockPhotoPart[]>();
+  const crossUnhashedByToken = new Map<string, StockPhotoPart[]>();
+
   for (const item of items) {
     const headline = item.photo.product.headline;
     const norm = normalizeTitle(headline);
+    const tok = titleTokens(headline);
     normTitles.set(item.uid, norm);
-    tokenSets.set(item.uid, titleTokens(headline));
-    if (!norm) continue;
-    const key = `${item.stock}:${norm}`;
-    titleCounts.set(key, (titleCounts.get(key) ?? 0) + 1);
+    tokenSets.set(item.uid, tok);
+    if (norm) {
+      const key = `${item.stock}:${norm}`;
+      titleCounts.set(key, (titleCounts.get(key) ?? 0) + 1);
+      if (norm.length >= 12) {
+        const list = crossByNormTitle.get(norm) ?? [];
+        list.push(item);
+        crossByNormTitle.set(norm, list);
+      }
+    }
+    const media = item.photo.product.mediaType;
+    const fp = hashes[item.uid];
+    for (const word of tok) {
+      const sKey = `${item.stock}:${media}:${word}`;
+      const sList = sameStockByToken.get(sKey) ?? [];
+      sList.push(item);
+      sameStockByToken.set(sKey, sList);
+      if (!fp) {
+        const cKey = `${media}:${word}`;
+        const cList = crossUnhashedByToken.get(cKey) ?? [];
+        cList.push(item);
+        crossUnhashedByToken.set(cKey, cList);
+      }
+    }
   }
 
   // Cache whether an unhashed item shares >= 0.72 title overlap with any sibling
@@ -164,15 +190,20 @@ export const matchAcrossStocks = (
     const tok = tokenSets.get(item.uid)!;
     let found = false;
     if (tok.size > 0) {
-      for (const other of items) {
-        if (other.uid === item.uid || other.stock !== item.stock) continue;
-        if (other.photo.product.mediaType !== item.photo.product.mediaType) {
-          continue;
+      const media = item.photo.product.mediaType;
+      const seen = new Set<string>();
+      for (const word of tok) {
+        const bucket = sameStockByToken.get(`${item.stock}:${media}:${word}`);
+        if (!bucket) continue;
+        for (const other of bucket) {
+          if (other.uid === item.uid || seen.has(other.uid)) continue;
+          seen.add(other.uid);
+          if (tokenSetSimilarity(tok, tokenSets.get(other.uid)!) >= 0.72) {
+            found = true;
+            break;
+          }
         }
-        if (tokenSetSimilarity(tok, tokenSets.get(other.uid)!) >= 0.72) {
-          found = true;
-          break;
-        }
+        if (found) break;
       }
     }
     nearDupCache.set(item.uid, found);
@@ -182,28 +213,36 @@ export const matchAcrossStocks = (
   // 2. Score all valid cross-stock pairs.
   type Candidate = { a: string; b: string; score: number };
   const candidates: Candidate[] = [];
+  const seenPairs = new Set<string>();
 
-  for (let i = 0; i < items.length; i++) {
-    const a = items[i];
-    const fpA = hashes[a.uid];
-    const normA = normTitles.get(a.uid)!;
-    const tokA = tokenSets.get(a.uid)!;
-
-    for (let j = i + 1; j < items.length; j++) {
-      const b = items[j];
-      if (a.stock === b.stock) continue;
-      if (a.photo.product.mediaType !== b.photo.product.mediaType) continue;
-      if (blocked.has(pairKey(a.uid, b.uid))) continue;
-
-      const fpB = hashes[b.uid];
-      const tokB = tokenSets.get(b.uid)!;
-      const titleSim = tokenSetSimilarity(tokA, tokB);
-
-      if (fpA && fpB) {
-        const aspectDiff = Math.abs(fpA.aspect - fpB.aspect);
-        if (aspectDiff > 22) continue;
+  // 2a. Hashed items: bucket by mediaType and sort by aspect ratio so we break early when |aspectA - aspectB| > 22.
+  const hashedByMedia = new Map<
+    string,
+    { item: StockPhotoPart; fp: ImageFingerprint }[]
+  >();
+  for (const item of items) {
+    const fp = hashes[item.uid];
+    if (!fp) continue;
+    const media = item.photo.product.mediaType;
+    const list = hashedByMedia.get(media) ?? [];
+    list.push({ item, fp });
+    hashedByMedia.set(media, list);
+  }
+  for (const list of hashedByMedia.values()) {
+    list.sort((x, y) => x.fp.aspect - y.fp.aspect);
+    for (let i = 0; i < list.length; i++) {
+      const { item: a, fp: fpA } = list[i];
+      const tokA = tokenSets.get(a.uid)!;
+      for (let j = i + 1; j < list.length; j++) {
+        const { item: b, fp: fpB } = list[j];
+        const aspectDiff = fpB.aspect - fpA.aspect;
+        if (aspectDiff > 22) break;
+        if (a.stock === b.stock) continue;
+        if (blocked.has(pairKey(a.uid, b.uid))) continue;
         const dist = fingerprintDistance(fpA, fpB);
         const colorDiff = rgbDistance(fpA, fpB);
+        if (dist > 28 || colorDiff > 34) continue;
+        const titleSim = tokenSetSimilarity(tokA, tokenSets.get(b.uid)!);
         const strongVisual = dist <= 16 && colorDiff <= 25 && aspectDiff <= 15;
         const visualWithTitle =
           dist <= 28 && colorDiff <= 34 && titleSim >= 0.5;
@@ -213,28 +252,61 @@ export const matchAcrossStocks = (
           b: b.uid,
           score: dist - titleSim * 12,
         });
-      } else {
-        const normB = normTitles.get(b.uid)!;
-        const uniqueExact =
-          normA.length >= 12 &&
-          normA === normB &&
-          titleCounts.get(`${a.stock}:${normA}`) === 1 &&
-          titleCounts.get(`${b.stock}:${normB}`) === 1;
-        const uniqueDetailed =
-          tokA.size >= 7 &&
-          tokB.size >= 7 &&
-          titleSim >= 0.88 &&
-          titleCounts.get(`${a.stock}:${normA}`) === 1 &&
-          titleCounts.get(`${b.stock}:${normB}`) === 1 &&
-          !hasSameStockNearDup(a) &&
-          !hasSameStockNearDup(b);
-        if (uniqueExact || uniqueDetailed) {
-          candidates.push({
-            a: a.uid,
-            b: b.uid,
-            score: uniqueExact ? 20 : 25 - titleSim * 5,
-          });
+      }
+    }
+  }
+
+  // 2b. Unhashed fallback: only check pairs sharing exact normTitle or at least one token.
+  for (const item of items) {
+    if (hashes[item.uid]) continue;
+    const normA = normTitles.get(item.uid)!;
+    const tokA = tokenSets.get(item.uid)!;
+    const media = item.photo.product.mediaType;
+
+    const potentialPeers = new Set<StockPhotoPart>();
+    if (normA.length >= 12) {
+      for (const peer of crossByNormTitle.get(normA) ?? []) {
+        potentialPeers.add(peer);
+      }
+    }
+    if (tokA.size >= 7) {
+      for (const word of tokA) {
+        for (const peer of crossUnhashedByToken.get(`${media}:${word}`) ?? []) {
+          potentialPeers.add(peer);
         }
+      }
+    }
+
+    for (const b of potentialPeers) {
+      if (b.stock === item.stock) continue;
+      if (b.photo.product.mediaType !== media) continue;
+      if (hashes[b.uid]) continue;
+      const pk = pairKey(item.uid, b.uid);
+      if (seenPairs.has(pk) || blocked.has(pk)) continue;
+      seenPairs.add(pk);
+
+      const normB = normTitles.get(b.uid)!;
+      const tokB = tokenSets.get(b.uid)!;
+      const titleSim = tokenSetSimilarity(tokA, tokB);
+      const uniqueExact =
+        normA.length >= 12 &&
+        normA === normB &&
+        titleCounts.get(`${item.stock}:${normA}`) === 1 &&
+        titleCounts.get(`${b.stock}:${normB}`) === 1;
+      const uniqueDetailed =
+        tokA.size >= 7 &&
+        tokB.size >= 7 &&
+        titleSim >= 0.88 &&
+        titleCounts.get(`${item.stock}:${normA}`) === 1 &&
+        titleCounts.get(`${b.stock}:${normB}`) === 1 &&
+        !hasSameStockNearDup(item) &&
+        !hasSameStockNearDup(b);
+      if (uniqueExact || uniqueDetailed) {
+        candidates.push({
+          a: item.uid,
+          b: b.uid,
+          score: uniqueExact ? 20 : 25 - titleSim * 5,
+        });
       }
     }
   }

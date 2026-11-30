@@ -19,6 +19,7 @@ const SHOOT_MERGES_BASE = 'shootMerges';
 const SHOOT_NAMES_BASE = 'shootNames';
 const HIDDEN_CHART_YEARS_BASE = 'hiddenChartYears';
 const SYNC_CACHE_BASE = 'syncCache';
+const PARTIAL_SYNC_BASE = 'partialSync';
 const ASSET_META_BASE = 'assetMeta';
 const IMAGE_HASHES_KEY = 'all:imageHashes';
 const ASSET_MATCH_OVERRIDES_KEY = 'all:assetMatches';
@@ -130,6 +131,15 @@ export const saveSyncCache = (
   stock: StockId = 'shutterstock'
 ) => write(stock, SYNC_CACHE_BASE, cache);
 
+export const loadPartialSync = <T>(stock: StockId) =>
+  read<T>(stock, PARTIAL_SYNC_BASE);
+
+export const savePartialSync = <T>(stock: StockId, state: T) =>
+  write(stock, PARTIAL_SYNC_BASE, state);
+
+export const clearPartialSync = (stock: StockId) =>
+  removeRaw([stockKey(stock, PARTIAL_SYNC_BASE)]);
+
 export const loadImageHashes = async (): Promise<
   Record<string, ImageFingerprint>
 > => (await readRaw<Record<string, ImageFingerprint>>(IMAGE_HASHES_KEY)) ?? {};
@@ -187,6 +197,7 @@ export const clearStockData = async (stock: StockId): Promise<void> => {
     SHOOT_NAMES_BASE,
     HIDDEN_CHART_YEARS_BASE,
     SYNC_CACHE_BASE,
+    PARTIAL_SYNC_BASE,
     ASSET_META_BASE,
   ];
   const keys = bases.map((b) => stockKey(stock, b));

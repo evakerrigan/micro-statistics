@@ -23,6 +23,7 @@ import {
   shootTitle,
 } from '../utils/shoot-labels';
 import { LicenseCells, LicenseHeaders } from './license-columns';
+import { Pagination, TABLE_PAGE_SIZE } from './pagination';
 import { PhotoCards } from './photo-cards';
 import { SortHeader } from './sort-header';
 import { TableWrap } from './table-wrap';
@@ -43,6 +44,7 @@ export const PhotosTable = ({ photos, shoots, licenses }: PhotosTableProps) => {
   const mobile = useMediaQuery(MOBILE_QUERY);
   const [query, setQuery] = useState('');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
+  const [page, setPage] = useState(1);
 
   const hasVideos = useMemo(
     () => photos.some((p) => p.product.mediaType === 'video'),
@@ -92,6 +94,16 @@ export const PhotosTable = ({ photos, shoots, licenses }: PhotosTableProps) => {
     accessors,
     'revenue'
   );
+  const totalPages = Math.max(1, Math.ceil(sorted.length / TABLE_PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const paged = useMemo(
+    () =>
+      sorted.slice(
+        (currentPage - 1) * TABLE_PAGE_SIZE,
+        currentPage * TABLE_PAGE_SIZE
+      ),
+    [sorted, currentPage]
+  );
   const header = { sortKey, direction, onSort: toggle };
 
   const filterButtons: { id: MediaFilter; label: string }[] = [
@@ -106,7 +118,10 @@ export const PhotosTable = ({ photos, shoots, licenses }: PhotosTableProps) => {
         <input
           type="search"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(1);
+          }}
           placeholder={t('photos.search')}
           className={photoStyles.search}
         />
@@ -118,7 +133,10 @@ export const PhotosTable = ({ photos, shoots, licenses }: PhotosTableProps) => {
                 type="button"
                 className={`${photoStyles.filter} ${mediaFilter === btn.id ? photoStyles.filterActive : ''}`}
                 aria-pressed={mediaFilter === btn.id}
-                onClick={() => setMediaFilter(btn.id)}
+                onClick={() => {
+                  setMediaFilter(btn.id);
+                  setPage(1);
+                }}
               >
                 {btn.label}
               </button>
@@ -129,7 +147,7 @@ export const PhotosTable = ({ photos, shoots, licenses }: PhotosTableProps) => {
 
       {mobile ? (
         <PhotoCards
-          photos={sorted}
+          photos={paged}
           licenses={licenses}
           shootTitleOf={titleOf}
           emptyText={
@@ -199,7 +217,7 @@ export const PhotosTable = ({ photos, shoots, licenses }: PhotosTableProps) => {
                   </td>
                 </tr>
               )}
-              {sorted.map((photo) => (
+              {paged.map((photo) => (
                 <tr key={photo.uid ?? photo.product.id}>
                   <td className={styles.table__pinned}>
                     {photo.product.thumbUrl ? (
@@ -256,6 +274,11 @@ export const PhotosTable = ({ photos, shoots, licenses }: PhotosTableProps) => {
           </table>
         </TableWrap>
       )}
+      <Pagination
+        page={currentPage}
+        totalItems={sorted.length}
+        onPageChange={setPage}
+      />
     </>
   );
 };

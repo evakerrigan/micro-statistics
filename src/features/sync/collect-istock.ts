@@ -1,10 +1,18 @@
 import { stockAssetUrl } from '@/lib/asset-url';
 import { openIstockSession } from '@/lib/istock-client';
 import {
+  avgDelayMs,
+  ISTOCK_REQUEST_DELAY,
+  type SessionOptions,
+} from '@/lib/request-pacing';
+import {
   type CachedAssetMeta,
+  clearPartialSync,
   loadIstockAssetMeta,
+  loadPartialSync,
   loadSyncCache,
   saveIstockAssetMeta,
+  savePartialSync,
   saveSyncCache,
 } from '@/lib/storage';
 import type {
@@ -42,6 +50,17 @@ const CACHE_SIGNATURE = 'tsv-v2';
 const CONCURRENCY = 1;
 const CHECKPOINT_EVERY = 10;
 const ADP_CHUNK_SIZE = 50;
+const PARTIAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ISTOCK_AVG_REQ_MS = avgDelayMs(ISTOCK_REQUEST_DELAY) + 400;
+
+type IstockPartialSync = {
+  updatedAt: number;
+  espDownloadPagesDone: number;
+  espDownloads: EspDownloadSummary[];
+  espDownloadsComplete?: boolean;
+  batchIdsDone: string[];
+  metaById: Record<string, AssetMeta>;
+};
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 const isoToday = (d = new Date()) => d.toISOString().slice(0, 10);
@@ -88,15 +107,38 @@ type AssetMeta = {
  *    from `esp.gettyimages.com`.
  */
 export const collectIstockDataset = async (
-  onProgress: OnProgress
+  onProgress: OnProgress,
+  sessionOptions?: SessionOptions
 ): Promise<Dataset> => {
-  onProgress({ step: 'connect', done: 0, total: 1 });
-  const session = await openIstockSession();
+  onProgress({
+    step: 'connect',
+    done: 0,
+    total: 1,
+    avgRequestMs: ISTOCK_AVG_REQ_MS,
+  });
+  const session = await openIstockSession(sessionOptions);
+  const cache: SyncCache = await loadSyncCache('istock');
+  let cacheDirty = false;
+  const storedPartial = await loadPartialSync<IstockPartialSync>('istock');
+  const partial: IstockPartialSync =
+    storedPartial && Date.now() - storedPartial.updatedAt < PARTIAL_TTL_MS
+      ? storedPartial
+      : {
+          updatedAt: Date.now(),
+          espDownloadPagesDone: 0,
+          espDownloads: [],
+          batchIdsDone: [],
+          metaById: {},
+        };
+  let partialDirty = false;
+  const persistPartial = async () => {
+    partial.updatedAt = Date.now();
+    await savePartialSync('istock', partial);
+    partialDirty = false;
+  };
 
   try {
     const today = isoToday();
-    const cache: SyncCache = await loadSyncCache('istock');
-    let cacheDirty = false;
 
     // 1. Monthly royalty statements (with incremental cache for closed months)
     const periods = await fetchAvailablePeriods(session);
@@ -110,6 +152,7 @@ export const collectIstockDataset = async (
       step: 'months',
       done: 0,
       total: Math.max(1, periods.length),
+      avgRequestMs: ISTOCK_AVG_REQ_MS,
     });
 
     for (let i = 0; i < periods.length; i++) {
@@ -125,7 +168,12 @@ export const collectIstockDataset = async (
           tsvAssetRows.push(...day.assetRows);
           otherSales.push(...day.otherRows);
         }
-        onProgress({ step: 'months', done: i + 1, total: periods.length });
+        onProgress({
+          step: 'months',
+          done: i + 1,
+          total: periods.length,
+          avgRequestMs: ISTOCK_AVG_REQ_MS,
+        });
         continue;
       }
 
@@ -221,43 +269,76 @@ export const collectIstockDataset = async (
         cacheDirty = false;
       }
 
-      onProgress({ step: 'months', done: i + 1, total: periods.length });
+      onProgress({
+        step: 'months',
+        done: i + 1,
+        total: periods.length,
+        avgRequestMs: ISTOCK_AVG_REQ_MS,
+      });
     }
 
     if (cacheDirty) {
       await saveSyncCache(cache, 'istock');
+      cacheDirty = false;
     }
 
     // 2. ESP portfolio metadata (downloads_for_search + submission_batches)
-    onProgress({ step: 'portfolio', done: 0, total: 1 });
+    onProgress({
+      step: 'portfolio',
+      done: 0,
+      total: 1,
+      avgRequestMs: ISTOCK_AVG_REQ_MS,
+    });
     const espUser = await fetchEspCurrentUser(session);
     const espMonths = await fetchEspStatsMonths(session);
 
-    const metaById = new Map<string, AssetMeta>();
+    const metaById = new Map<string, AssetMeta>(
+      Object.entries(partial.metaById)
+    );
 
     // 2a. All-time ESP downloads_for_search for thumbnails + ApprovalDate
-    const firstDownloadsPage = await fetchEspDownloadsPage(
-      session,
-      '2018-01-01',
-      today,
-      1,
-      100
-    );
-    const totalDownloadPages = Math.max(
-      1,
-      Math.ceil(firstDownloadsPage.totalAssets / 100)
-    );
-    const allEspDownloads: EspDownloadSummary[] = [...firstDownloadsPage.items];
-    for (let page = 2; page <= totalDownloadPages; page++) {
-      const res = await fetchEspDownloadsPage(
+    const allEspDownloads: EspDownloadSummary[] = [...partial.espDownloads];
+    if (!partial.espDownloadsComplete) {
+      const startPage = Math.max(1, partial.espDownloadPagesDone + 1);
+      const firstDownloadsPage = await fetchEspDownloadsPage(
         session,
         '2018-01-01',
         today,
-        page,
+        startPage,
         100
       );
-      allEspDownloads.push(...res.items);
-      if (res.items.length === 0) break;
+      const totalDownloadPages = Math.max(
+        1,
+        Math.ceil(firstDownloadsPage.totalAssets / 100)
+      );
+      if (firstDownloadsPage.items.length > 0) {
+        allEspDownloads.push(...firstDownloadsPage.items);
+        partial.espDownloads = allEspDownloads;
+        partial.espDownloadPagesDone = startPage;
+        partialDirty = true;
+      }
+
+      if (firstDownloadsPage.items.length > 0) {
+        for (let page = startPage + 1; page <= totalDownloadPages; page++) {
+          const res = await fetchEspDownloadsPage(
+            session,
+            '2018-01-01',
+            today,
+            page,
+            100
+          );
+          allEspDownloads.push(...res.items);
+          partial.espDownloads = allEspDownloads;
+          partial.espDownloadPagesDone = page;
+          partialDirty = true;
+          if (page % CHECKPOINT_EVERY === 0) {
+            await persistPartial();
+          }
+          if (res.items.length === 0) break;
+        }
+      }
+      partial.espDownloadsComplete = true;
+      await persistPartial();
     }
 
     for (const item of allEspDownloads) {
@@ -302,14 +383,19 @@ export const collectIstockDataset = async (
       }
 
       const nonEmptyBatches = batches.filter((b) => b.contributions_count > 0);
+      const doneBatchSet = new Set(partial.batchIdsDone);
+      const pendingBatches = nonEmptyBatches.filter(
+        (b) => !doneBatchSet.has(b.id)
+      );
+      let doneBatches = nonEmptyBatches.length - pendingBatches.length;
       onProgress({
         step: 'portfolio',
-        done: 0,
+        done: doneBatches,
         total: Math.max(1, nonEmptyBatches.length),
+        avgRequestMs: ISTOCK_AVG_REQ_MS,
       });
 
-      let doneBatches = 0;
-      await runPool(nonEmptyBatches, CONCURRENCY, async (batch) => {
+      await runPool(pendingBatches, CONCURRENCY, async (batch) => {
         const contributions = await fetchEspBatchContributions(
           session,
           batch.id
@@ -324,7 +410,7 @@ export const collectIstockDataset = async (
             (c.published_at || c.submitted_at || c.created_at)?.slice(0, 10) ??
             null;
           const existing = metaById.get(masterId);
-          metaById.set(masterId, {
+          const nextMeta: AssetMeta = {
             id: masterId,
             mediaType: existing?.mediaType ?? mediaType,
             isIllustration:
@@ -333,14 +419,23 @@ export const collectIstockDataset = async (
               c.headline?.trim() || existing?.headline || c.file_name || '',
             createdAt: createdAt ?? existing?.createdAt ?? null,
             thumbUrl: c.thumbnail_url || existing?.thumbUrl || '',
-          });
+          };
+          metaById.set(masterId, nextMeta);
+          partial.metaById[masterId] = nextMeta;
         }
+        doneBatchSet.add(batch.id);
+        partial.batchIdsDone.push(batch.id);
+        partialDirty = true;
         doneBatches++;
         onProgress({
           step: 'portfolio',
           done: doneBatches,
           total: nonEmptyBatches.length,
+          avgRequestMs: ISTOCK_AVG_REQ_MS,
         });
+        if (doneBatches % CHECKPOINT_EVERY === 0) {
+          await persistPartial();
+        }
       });
     }
 
@@ -633,6 +728,9 @@ export const collectIstockDataset = async (
     const photoCount = portfolio.filter((p) => p.mediaType === 'photo').length;
     const videoCount = portfolio.filter((p) => p.mediaType === 'video').length;
 
+    await clearPartialSync('istock');
+    partialDirty = false;
+
     return {
       syncedAt: new Date().toISOString(),
       shutterstockTotal: round6(totalEarned),
@@ -646,6 +744,20 @@ export const collectIstockDataset = async (
       otherSales,
     };
   } finally {
+    if (partialDirty) {
+      try {
+        await persistPartial();
+      } catch {
+        // Ignore storage errors while cleaning up.
+      }
+    }
+    if (cacheDirty) {
+      try {
+        await saveSyncCache(cache, 'istock');
+      } catch {
+        // Ignore storage errors while cleaning up.
+      }
+    }
     await session.close();
   }
 };

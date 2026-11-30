@@ -88,6 +88,24 @@
     transition: width 0.3s ease;
   }
 
+  &__wait {
+    color: $color-chart;
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    margin: $spacing-sm 0 0 0;
+  }
+
+  &__paused {
+    margin: $spacing-md 0 0 0;
+    padding: $spacing-sm $spacing-md;
+    background: $color-surface;
+    border: 1px solid $color-border;
+    color: $color-text-secondary;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+
   &__error {
     margin: $spacing-md 0 0 0;
     padding: $spacing-sm $spacing-md;

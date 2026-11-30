@@ -28,6 +28,7 @@ import {
 } from '../utils/shoot-labels';
 import { CardStat, RevenueBox } from './card-stat';
 import { LicenseCells, LicenseHeaders } from './license-columns';
+import { Pagination, TABLE_PAGE_SIZE } from './pagination';
 import { SortBar } from './sort-bar';
 import { SortHeader } from './sort-header';
 import { TableWrap } from './table-wrap';
@@ -82,6 +83,7 @@ export const MergedPhotosTable = ({
   const [query, setQuery] = useState('');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [openUid, setOpenUid] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
 
   const stockLabel = (key: string) =>
     key in STOCK_NAME_KEYS ? t(STOCK_NAME_KEYS[key as StockId]) : key;
@@ -136,6 +138,16 @@ export const MergedPhotosTable = ({
     accessors,
     'revenue'
   );
+  const totalPages = Math.max(1, Math.ceil(sorted.length / TABLE_PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const paged = useMemo(
+    () =>
+      sorted.slice(
+        (currentPage - 1) * TABLE_PAGE_SIZE,
+        currentPage * TABLE_PAGE_SIZE
+      ),
+    [sorted, currentPage]
+  );
   const header = { sortKey, direction, onSort: toggle };
   const columnCount = 6 + licenseColumnCount(stocks, compact);
 
@@ -168,7 +180,10 @@ export const MergedPhotosTable = ({
         <input
           type="search"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(1);
+          }}
           placeholder={t('photos.search')}
           className={photoStyles.search}
         />
@@ -180,7 +195,10 @@ export const MergedPhotosTable = ({
                 type="button"
                 className={`${photoStyles.filter} ${mediaFilter === btn.id ? photoStyles.filterActive : ''}`}
                 aria-pressed={mediaFilter === btn.id}
-                onClick={() => setMediaFilter(btn.id)}
+                onClick={() => {
+                  setMediaFilter(btn.id);
+                  setPage(1);
+                }}
               >
                 {btn.label}
               </button>
@@ -236,7 +254,7 @@ export const MergedPhotosTable = ({
             <p className={styles.table__empty}>{emptyText}</p>
           )}
           <div className={cardStyles.cards}>
-            {sorted.map((row) => {
+            {paged.map((row) => {
               const isOpen = openUid === row.uid;
               return (
                 <article key={row.uid} className={cardStyles.card}>
@@ -399,7 +417,7 @@ export const MergedPhotosTable = ({
                   </td>
                 </tr>
               )}
-              {sorted.map((row) => {
+              {paged.map((row) => {
                 const isOpen = openUid === row.uid;
                 return (
                   <Fragment key={row.uid}>
@@ -498,6 +516,11 @@ export const MergedPhotosTable = ({
           </table>
         </TableWrap>
       )}
+      <Pagination
+        page={currentPage}
+        totalItems={sorted.length}
+        onPageChange={setPage}
+      />
     </>
   );
 };

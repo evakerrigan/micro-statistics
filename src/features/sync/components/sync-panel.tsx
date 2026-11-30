@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/hooks/use-i18n';
 import {
@@ -12,13 +12,14 @@ import {
   IstockFormatError,
   IstockHttpError,
 } from '@/lib/istock-client';
+import { SyncPausedError } from '@/lib/request-pacing';
 import {
   isExtensionContext,
   ShutterstockAuthError,
   ShutterstockFormatError,
   ShutterstockHttpError,
 } from '@/lib/shutterstock-client';
-import { saveDataset } from '@/lib/storage';
+import { loadPartialSync, saveDataset } from '@/lib/storage';
 import type { Dataset } from '@/types/stock';
 import { formatDate, formatTime } from '@/utils/format';
 import { collectDataset, type SyncProgress } from '../collect';
@@ -86,6 +87,17 @@ const errorMessage = (error: unknown, stock: SyncableStock, t: Translate) => {
   return error instanceof Error ? error.message : String(error);
 };
 
+const formatDurationMs = (ms: number): string => {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+};
+
 export const SyncPanel = ({
   stock = 'shutterstock',
   dataset,
@@ -95,25 +107,71 @@ export const SyncPanel = ({
   const syncedAt = dataset?.syncedAt ?? null;
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [paused, setPaused] = useState(false);
+  const [hasPartial, setHasPartial] = useState(false);
+  const [rateLimitWaitMs, setRateLimitWaitMs] = useState<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const canSync = isExtensionContext();
+
+  useEffect(() => {
+    let active = true;
+    loadPartialSync(stock).then((p) => {
+      if (active) setHasPartial(Boolean(p));
+    });
+    return () => {
+      active = false;
+    };
+  }, [stock]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const handleSync = async () => {
     setError(null);
+    setPaused(false);
+    setRateLimitWaitMs(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const sessionOptions = {
+      signal: controller.signal,
+      onRateLimitWait: (rem: number | null) => setRateLimitWaitMs(rem),
+    };
     try {
       const next =
         stock === 'adobe'
-          ? await collectAdobeDataset(setProgress)
+          ? await collectAdobeDataset(setProgress, sessionOptions)
           : stock === 'istock'
-            ? await collectIstockDataset(setProgress)
-            : await collectDataset(setProgress, dataset);
+            ? await collectIstockDataset(setProgress, sessionOptions)
+            : await collectDataset(setProgress, dataset, sessionOptions);
       await saveDataset(next, stock);
+      setHasPartial(false);
       onSynced(next);
     } catch (e) {
-      setError(e);
+      if (e instanceof SyncPausedError) {
+        setPaused(true);
+        setHasPartial(true);
+      } else {
+        setError(e);
+        const p = await loadPartialSync(stock);
+        setHasPartial(Boolean(p));
+      }
     } finally {
+      abortRef.current = null;
+      setRateLimitWaitMs(null);
       setProgress(null);
     }
   };
+
+  const handlePause = () => {
+    abortRef.current?.abort();
+  };
+
+  const etaMs =
+    progress &&
+    progress.avgRequestMs &&
+    progress.total > progress.done &&
+    progress.total > 1
+      ? (progress.total - progress.done) * progress.avgRequestMs
+      : null;
 
   const percent = progress
     ? Math.min(
@@ -150,10 +208,17 @@ export const SyncPanel = ({
             <Button onClick={handleSync} disabled={!!progress || !canSync}>
               {progress
                 ? t('sync.loading')
-                : dataset
-                  ? t('sync.quick')
-                  : t('sync.first')}
+                : hasPartial
+                  ? t('sync.resume')
+                  : dataset
+                    ? t('sync.quick')
+                    : t('sync.first')}
             </Button>
+            {progress && (
+              <Button variant="secondary" onClick={handlePause}>
+                {t('sync.pause')}
+              </Button>
+            )}
             {syncedAt && (
               <div
                 className={styles.syncPanel__updated}
@@ -177,11 +242,11 @@ export const SyncPanel = ({
         <div className={styles.syncPanel__progress}>
           <div className={styles.syncPanel__progressLabel}>
             <span>{progressLabel(progress, stock, t)}</span>
-            {progress.total > 1 && (
-              <span>
-                {progress.done} / {progress.total}
-              </span>
-            )}
+            <span>
+              {progress.total > 1 && `${progress.done} / ${progress.total}`}
+              {etaMs !== null &&
+                ` · ${t('sync.eta', { time: formatDurationMs(etaMs) })}`}
+            </span>
           </div>
           <div className={styles.syncPanel__bar}>
             <div
@@ -189,8 +254,19 @@ export const SyncPanel = ({
               style={{ width: `${percent}%` }}
             />
           </div>
+          {rateLimitWaitMs !== null && (
+            <p className={styles.syncPanel__wait}>
+              {t('sync.rateLimitWait', {
+                time: formatDurationMs(rateLimitWaitMs),
+              })}
+            </p>
+          )}
           <p className={styles.syncPanel__note}>{t(keepOpenKey)}</p>
         </div>
+      )}
+
+      {paused && !progress && (
+        <p className={styles.syncPanel__paused}>{t('sync.paused')}</p>
       )}
 
       {error !== null && (

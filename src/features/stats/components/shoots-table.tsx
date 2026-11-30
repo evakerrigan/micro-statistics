@@ -23,6 +23,7 @@ import {
   shootTitle,
 } from '../utils/shoot-labels';
 import { LicenseCells, LicenseHeaders } from './license-columns';
+import { Pagination, TABLE_PAGE_SIZE } from './pagination';
 import { ShootCards } from './shoot-cards';
 import { ShootDetails } from './shoot-details';
 import { SortHeader, StackedSortHeader } from './sort-header';
@@ -63,6 +64,7 @@ export const ShootsTable = ({
   const compact = useMediaQuery(COMPACT_QUERY);
   const mobile = useMediaQuery(MOBILE_QUERY);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
 
   const isAllMode = Boolean(stocks);
   const columns = stocks ?? licenses;
@@ -106,217 +108,246 @@ export const ShootsTable = ({
     accessors,
     'revenue'
   );
+  const totalPages = Math.max(1, Math.ceil(sorted.length / TABLE_PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const paged = useMemo(
+    () =>
+      sorted.slice(
+        (currentPage - 1) * TABLE_PAGE_SIZE,
+        currentPage * TABLE_PAGE_SIZE
+      ),
+    [sorted, currentPage]
+  );
   const header = { sortKey, direction, onSort: toggle };
   const columnCount = 7 + licenseColumnCount(columns, compact);
 
   if (mobile) {
     return (
-      <ShootCards
-        stock={stock}
-        shoots={sorted}
-        allShoots={shoots}
-        licenses={columns}
-        stocks={stocks}
-        manualShoots={manualShoots}
-        onManualShootsChange={onManualShootsChange}
-        onMergeShoot={onMergeShoot}
-        onUnmergeShoot={onUnmergeShoot}
-        onRenameShoot={onRenameShoot}
-        readOnly={readOnly}
-        {...header}
-      />
+      <>
+        <ShootCards
+          stock={stock}
+          shoots={paged}
+          allShoots={shoots}
+          licenses={columns}
+          stocks={stocks}
+          manualShoots={manualShoots}
+          onManualShootsChange={onManualShootsChange}
+          onMergeShoot={onMergeShoot}
+          onUnmergeShoot={onUnmergeShoot}
+          onRenameShoot={onRenameShoot}
+          readOnly={readOnly}
+          {...header}
+        />
+        <Pagination
+          page={currentPage}
+          totalItems={sorted.length}
+          onPageChange={setPage}
+        />
+      </>
     );
   }
 
   return (
-    <TableWrap>
-      <table
-        className={`${styles.table} ${isDenseLicenseTable(columns, compact) ? styles.table__dense : ''}`}
-      >
-        <thead>
-          <tr>
-            <th
-              aria-label={t('col.preview')}
-              className={styles.table__pinned}
-            />
-            <SortHeader label={t('col.shoot')} columnKey="title" {...header} />
-            <StackedSortHeader
-              columns={[
-                { label: t('shoots.col.uploaded'), columnKey: 'createdAt' },
-                { label: t('shoots.col.onSale'), columnKey: 'onSale' },
-              ]}
-              className={styles.table__compact}
-              {...header}
-            />
-            <StackedSortHeader
-              columns={[
-                {
-                  label: t(
-                    compact
-                      ? 'shoots.col.publishedShort'
-                      : 'shoots.col.published'
-                  ),
-                  columnKey: 'published',
-                },
-                {
-                  label: t(
-                    compact ? 'shoots.col.soldShort' : 'shoots.col.sold'
-                  ),
-                  columnKey: 'sold',
-                },
-              ]}
-              numeric
-              {...header}
-            />
-            <SortHeader
-              label={t('col.sales')}
-              columnKey="sales"
-              numeric
-              {...header}
-            />
-            <SortHeader
-              label={t('col.revenue')}
-              columnKey="revenue"
-              numeric
-              className={styles.table__revenue}
-              {...header}
-            />
-            {!isAllMode && (
+    <>
+      <TableWrap>
+        <table
+          className={`${styles.table} ${isDenseLicenseTable(columns, compact) ? styles.table__dense : ''}`}
+        >
+          <thead>
+            <tr>
+              <th
+                aria-label={t('col.preview')}
+                className={styles.table__pinned}
+              />
               <SortHeader
-                label={t('shoots.col.perPhoto')}
-                columnKey="perPhoto"
+                label={t('col.shoot')}
+                columnKey="title"
+                {...header}
+              />
+              <StackedSortHeader
+                columns={[
+                  { label: t('shoots.col.uploaded'), columnKey: 'createdAt' },
+                  { label: t('shoots.col.onSale'), columnKey: 'onSale' },
+                ]}
+                className={styles.table__compact}
+                {...header}
+              />
+              <StackedSortHeader
+                columns={[
+                  {
+                    label: t(
+                      compact
+                        ? 'shoots.col.publishedShort'
+                        : 'shoots.col.published'
+                    ),
+                    columnKey: 'published',
+                  },
+                  {
+                    label: t(
+                      compact ? 'shoots.col.soldShort' : 'shoots.col.sold'
+                    ),
+                    columnKey: 'sold',
+                  },
+                ]}
                 numeric
                 {...header}
               />
-            )}
-            <LicenseHeaders
-              licenses={columns}
-              compact={compact}
-              formatLabel={formatColumn}
-              {...header}
-            />
-            {isAllMode && (
               <SortHeader
-                label={t('photos.col.lastSale')}
-                columnKey="lastSale"
+                label={t('col.sales')}
+                columnKey="sales"
+                numeric
                 {...header}
               />
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.length === 0 && (
-            <tr>
-              <td colSpan={columnCount} className={styles.table__empty}>
-                {t('shoots.empty')}
-              </td>
+              <SortHeader
+                label={t('col.revenue')}
+                columnKey="revenue"
+                numeric
+                className={styles.table__revenue}
+                {...header}
+              />
+              {!isAllMode && (
+                <SortHeader
+                  label={t('shoots.col.perPhoto')}
+                  columnKey="perPhoto"
+                  numeric
+                  {...header}
+                />
+              )}
+              <LicenseHeaders
+                licenses={columns}
+                compact={compact}
+                formatLabel={formatColumn}
+                {...header}
+              />
+              {isAllMode && (
+                <SortHeader
+                  label={t('photos.col.lastSale')}
+                  columnKey="lastSale"
+                  {...header}
+                />
+              )}
             </tr>
-          )}
-          {sorted.map((shoot) => {
-            const key = shoot.key;
-            const isOpen = openKey === key;
-            return (
-              <Fragment key={key}>
-                <tr
-                  className={styles.table__clickable}
-                  onClick={() => setOpenKey(isOpen ? null : key)}
-                  aria-expanded={isOpen}
-                >
-                  <td className={styles.table__pinned}>
-                    {shoot.thumbUrl ? (
-                      <img
-                        src={shoot.thumbUrl}
-                        alt=""
-                        loading="lazy"
-                        className={`${styles.table__thumb} ${shoot.photos.length ? '' : styles.table__thumbUnsold}`}
-                      />
-                    ) : (
-                      <div className={styles.table__thumb} />
-                    )}
-                  </td>
-                  <td className={styles.table__titleCell}>
-                    <div
-                      className={`${styles.table__primary} ${(stock === 'istock' || stock === 'all') && shoot.kind === 'unmatched' ? shootStyles.wipTitle : ''}`}
-                    >
-                      {shootTitle(shoot, t)}
-                      {shoot.kind === 'manual' && (
-                        <span className={shootStyles.manualBadge}>
-                          {t('shoots.badgeManual')}
-                        </span>
-                      )}
-                    </div>
-                    <div className={styles.table__secondary}>
-                      {shootSubtitle(shoot, t)}
-                    </div>
-                  </td>
-                  <td className={styles.table__compact}>
-                    <div className={styles.table__stack}>
-                      <span>
-                        {formatDate(shoot.uploadedAt ?? shoot.publishedAt)}
-                      </span>
-                      <span>{formatDuration(shoot.publishedAt)}</span>
-                    </div>
-                  </td>
-                  <td className={styles.table__num}>
-                    <div className={styles.table__pairs}>
-                      <StackRow
-                        label={t('shoots.pair.published')}
-                        value={shoot.publishedCount ?? '—'}
-                      />
-                      <StackRow
-                        label={t('shoots.pair.sold')}
-                        value={shoot.photos.length}
-                      />
-                    </div>
-                  </td>
-                  <td className={styles.table__num}>{shoot.salesCount}</td>
-                  <td
-                    className={`${styles.table__num} ${styles.table__revenue}`}
-                    title={revenueHint(shoot, t)}
+          </thead>
+          <tbody>
+            {sorted.length === 0 && (
+              <tr>
+                <td colSpan={columnCount} className={styles.table__empty}>
+                  {t('shoots.empty')}
+                </td>
+              </tr>
+            )}
+            {paged.map((shoot) => {
+              const key = shoot.key;
+              const isOpen = openKey === key;
+              return (
+                <Fragment key={key}>
+                  <tr
+                    className={styles.table__clickable}
+                    onClick={() => setOpenKey(isOpen ? null : key)}
+                    aria-expanded={isOpen}
                   >
-                    {formatPartialRevenue(shoot, formatMoney)}
-                  </td>
-                  {!isAllMode && (
+                    <td className={styles.table__pinned}>
+                      {shoot.thumbUrl ? (
+                        <img
+                          src={shoot.thumbUrl}
+                          alt=""
+                          loading="lazy"
+                          className={`${styles.table__thumb} ${shoot.photos.length ? '' : styles.table__thumbUnsold}`}
+                        />
+                      ) : (
+                        <div className={styles.table__thumb} />
+                      )}
+                    </td>
+                    <td className={styles.table__titleCell}>
+                      <div
+                        className={`${styles.table__primary} ${(stock === 'istock' || stock === 'all') && shoot.kind === 'unmatched' ? shootStyles.wipTitle : ''}`}
+                      >
+                        {shootTitle(shoot, t)}
+                        {shoot.kind === 'manual' && (
+                          <span className={shootStyles.manualBadge}>
+                            {t('shoots.badgeManual')}
+                          </span>
+                        )}
+                      </div>
+                      <div className={styles.table__secondary}>
+                        {shootSubtitle(shoot, t)}
+                      </div>
+                    </td>
+                    <td className={styles.table__compact}>
+                      <div className={styles.table__stack}>
+                        <span>
+                          {formatDate(shoot.uploadedAt ?? shoot.publishedAt)}
+                        </span>
+                        <span>{formatDuration(shoot.publishedAt)}</span>
+                      </div>
+                    </td>
                     <td className={styles.table__num}>
-                      {shoot.revenuePerPhoto === null || isHistoricalOnly(shoot)
-                        ? '—'
-                        : formatMoney(shoot.revenuePerPhoto)}
+                      <div className={styles.table__pairs}>
+                        <StackRow
+                          label={t('shoots.pair.published')}
+                          value={shoot.publishedCount ?? '—'}
+                        />
+                        <StackRow
+                          label={t('shoots.pair.sold')}
+                          value={shoot.photos.length}
+                        />
+                      </div>
                     </td>
-                  )}
-                  <LicenseCells
-                    licenses={columns}
-                    byLicense={rowTotals(shoot)}
-                    compact={compact}
-                    sortKey={sortKey}
-                  />
-                  {isAllMode && (
-                    <td className={styles.table__date}>
-                      {formatDate(shoot.lastSale)}
+                    <td className={styles.table__num}>{shoot.salesCount}</td>
+                    <td
+                      className={`${styles.table__num} ${styles.table__revenue}`}
+                      title={revenueHint(shoot, t)}
+                    >
+                      {formatPartialRevenue(shoot, formatMoney)}
                     </td>
-                  )}
-                </tr>
-                {isOpen && (
-                  <tr>
-                    <td colSpan={columnCount} className={shootStyles.details}>
-                      <ShootDetails
-                        stock={stock}
-                        shoot={shoot}
-                        manualShoots={manualShoots}
-                        onManualShootsChange={onManualShootsChange}
-                        shoots={shoots}
-                        onMergeShoot={onMergeShoot}
-                        onUnmergeShoot={onUnmergeShoot}
-                        onRenameShoot={onRenameShoot}
-                        readOnly={readOnly}
-                      />
-                    </td>
+                    {!isAllMode && (
+                      <td className={styles.table__num}>
+                        {shoot.revenuePerPhoto === null ||
+                        isHistoricalOnly(shoot)
+                          ? '—'
+                          : formatMoney(shoot.revenuePerPhoto)}
+                      </td>
+                    )}
+                    <LicenseCells
+                      licenses={columns}
+                      byLicense={rowTotals(shoot)}
+                      compact={compact}
+                      sortKey={sortKey}
+                    />
+                    {isAllMode && (
+                      <td className={styles.table__date}>
+                        {formatDate(shoot.lastSale)}
+                      </td>
+                    )}
                   </tr>
-                )}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
-    </TableWrap>
+                  {isOpen && (
+                    <tr>
+                      <td colSpan={columnCount} className={shootStyles.details}>
+                        <ShootDetails
+                          stock={stock}
+                          shoot={shoot}
+                          manualShoots={manualShoots}
+                          onManualShootsChange={onManualShootsChange}
+                          shoots={shoots}
+                          onMergeShoot={onMergeShoot}
+                          onUnmergeShoot={onUnmergeShoot}
+                          onRenameShoot={onRenameShoot}
+                          readOnly={readOnly}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </TableWrap>
+      <Pagination
+        page={currentPage}
+        totalItems={sorted.length}
+        onPageChange={setPage}
+      />
+    </>
   );
 };

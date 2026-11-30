@@ -43,10 +43,21 @@ export const en = {
   'all.linkFile': 'Combine',
   'all.linkFileLabel': 'File on another stock to combine with',
   'all.linkPlaceholder': 'Combine with file from another stock…',
+  'all.loading': 'Loading combined statistics…',
+
+  'pagination.prev': 'Previous',
+  'pagination.next': 'Next',
+  'pagination.pageOf': 'Page {page} of {total} ({count} items)',
 
   'sync.quick': 'Update data',
   'sync.first': 'Load data',
   'sync.loading': 'Loading…',
+  'sync.pause': 'Pause',
+  'sync.resume': 'Resume',
+  'sync.paused': 'Sync paused — progress saved, click “Resume” to continue.',
+  'sync.eta': '~{time} left',
+  'sync.rateLimitWait':
+    'Stock rate-limited (403) — waiting {time} before resuming',
   'sync.updatedAt': 'Updated {date} at {time}',
   'sync.updatedLabel': 'updated',
   'sync.noData': 'No data yet — click “Load data”.',
@@ -302,10 +313,21 @@ export const ru: Messages = {
   'all.linkFile': 'Объединить',
   'all.linkFileLabel': 'Файл с другого стока для объединения',
   'all.linkPlaceholder': 'Объединить с файлом на другом стоке…',
+  'all.loading': 'Загружаю общую статистику…',
+
+  'pagination.prev': 'Назад',
+  'pagination.next': 'Вперёд',
+  'pagination.pageOf': 'Страница {page} из {total} (всего {count})',
 
   'sync.quick': 'Обновить данные',
   'sync.first': 'Загрузить данные',
   'sync.loading': 'Загружаю…',
+  'sync.pause': 'Пауза',
+  'sync.resume': 'Продолжить',
+  'sync.paused': 'Загрузка на паузе — прогресс сохранён, нажмите «Продолжить».',
+  'sync.eta': 'осталось ~{time}',
+  'sync.rateLimitWait':
+    'Ограничение стока (403) — пауза {time} перед продолжением',
   'sync.updatedAt': 'Данные обновлены {date} в {time}',
   'sync.updatedLabel': 'обновлено',
   'sync.noData': 'Данных пока нет — нажмите «Загрузить данные».',

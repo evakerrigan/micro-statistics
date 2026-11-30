@@ -1,5 +1,15 @@
 import { openAdobeSession } from '@/lib/adobe-client';
 import { stockAssetUrl } from '@/lib/asset-url';
+import {
+  ADOBE_REQUEST_DELAY,
+  avgDelayMs,
+  type SessionOptions,
+} from '@/lib/request-pacing';
+import {
+  clearPartialSync,
+  loadPartialSync,
+  savePartialSync,
+} from '@/lib/storage';
 import type {
   Dataset,
   PortfolioItem,
@@ -25,6 +35,16 @@ import type { SyncProgress } from './collect';
 type OnProgress = (progress: SyncProgress) => void;
 
 const MAX_PORTFOLIO_PAGES = 500;
+const CHECKPOINT_EVERY = 10;
+const PARTIAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ADOBE_AVG_REQ_MS = avgDelayMs(ADOBE_REQUEST_DELAY) + 350;
+
+type AdobePartialSync = {
+  updatedAt: number;
+  portfolioPagesDone: number;
+  portfolioItems: AdobePortfolioItem[];
+  portfolioComplete?: boolean;
+};
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
@@ -62,10 +82,31 @@ const addMap = (map: Map<string, number>, key: string, delta: number) => {
  * daily earnings/downloads (no 3-year clamp), and Firefly/other payouts.
  */
 export const collectAdobeDataset = async (
-  onProgress: OnProgress
+  onProgress: OnProgress,
+  sessionOptions?: SessionOptions
 ): Promise<Dataset> => {
-  onProgress({ step: 'connect', done: 0, total: 1 });
-  const session = await openAdobeSession();
+  onProgress({
+    step: 'connect',
+    done: 0,
+    total: 1,
+    avgRequestMs: ADOBE_AVG_REQ_MS,
+  });
+  const session = await openAdobeSession(sessionOptions);
+  const storedPartial = await loadPartialSync<AdobePartialSync>('adobe');
+  const partial: AdobePartialSync =
+    storedPartial && Date.now() - storedPartial.updatedAt < PARTIAL_TTL_MS
+      ? storedPartial
+      : {
+          updatedAt: Date.now(),
+          portfolioPagesDone: 0,
+          portfolioItems: [],
+        };
+  let partialDirty = false;
+  const persistPartial = async () => {
+    partial.updatedAt = Date.now();
+    await savePartialSync('adobe', partial);
+    partialDirty = false;
+  };
 
   try {
     const now = new Date();
@@ -85,20 +126,39 @@ export const collectAdobeDataset = async (
     );
 
     // 1. Portfolio (photos + illustrations + vectors + videos)
-    const byId = new Map<string, AdobePortfolioItem>();
-    onProgress({ step: 'portfolio', done: 0, total: 1 });
-    for (let page = 1; page <= MAX_PORTFOLIO_PAGES; page++) {
-      const res = await fetchAdobePortfolioPage(session, page);
-      const before = byId.size;
-      for (const item of res.items) byId.set(item.id, item);
+    const byId = new Map<string, AdobePortfolioItem>(
+      partial.portfolioItems.map((item) => [item.id, item])
+    );
+    if (!partial.portfolioComplete) {
+      const startPage = Math.max(1, partial.portfolioPagesDone + 1);
       onProgress({
         step: 'portfolio',
-        done: page,
-        total: page + (res.rawCount >= ADOBE_PORTFOLIO_PAGE_SIZE ? 1 : 0),
+        done: partial.portfolioPagesDone,
+        total: Math.max(1, startPage),
+        avgRequestMs: ADOBE_AVG_REQ_MS,
       });
-      if (res.rawCount < ADOBE_PORTFOLIO_PAGE_SIZE || byId.size === before) {
-        break;
+      for (let page = startPage; page <= MAX_PORTFOLIO_PAGES; page++) {
+        const res = await fetchAdobePortfolioPage(session, page);
+        const before = byId.size;
+        for (const item of res.items) byId.set(item.id, item);
+        partial.portfolioPagesDone = page;
+        partial.portfolioItems = [...byId.values()];
+        partialDirty = true;
+        onProgress({
+          step: 'portfolio',
+          done: page,
+          total: page + (res.rawCount >= ADOBE_PORTFOLIO_PAGE_SIZE ? 1 : 0),
+          avgRequestMs: ADOBE_AVG_REQ_MS,
+        });
+        if (page % CHECKPOINT_EVERY === 0) {
+          await persistPartial();
+        }
+        if (res.rawCount < ADOBE_PORTFOLIO_PAGE_SIZE || byId.size === before) {
+          break;
+        }
       }
+      partial.portfolioComplete = true;
+      await persistPartial();
     }
     const portfolioWithStats = [...byId.values()];
 
@@ -119,12 +179,23 @@ export const collectAdobeDataset = async (
     // 2. Per-asset sales history (single query — Adobe clamps start_date to
     //    the last 3 years and ignores end_date, so multi-window queries would
     //    return duplicate rows).
-    onProgress({ step: 'sales', done: 0, total: 1 });
+    onProgress({
+      step: 'sales',
+      done: 0,
+      total: 1,
+      avgRequestMs: ADOBE_AVG_REQ_MS,
+    });
     const salesRes = await fetchAdobeSalesWindow(
       session,
       `${startYear}-01-01`,
       today,
-      (done, total) => onProgress({ step: 'sales', done, total })
+      (done, total) =>
+        onProgress({
+          step: 'sales',
+          done,
+          total,
+          avgRequestMs: ADOBE_AVG_REQ_MS,
+        })
     );
     const allRows: AdobeSaleRow[] = salesRes.rows;
 
@@ -300,6 +371,9 @@ export const collectAdobeDataset = async (
     const photoCount = portfolio.filter((p) => p.mediaType === 'photo').length;
     const videoCount = portfolio.filter((p) => p.mediaType === 'video').length;
 
+    await clearPartialSync('adobe');
+    partialDirty = false;
+
     return {
       syncedAt: new Date().toISOString(),
       shutterstockTotal: overview.totalEarnings,
@@ -313,6 +387,13 @@ export const collectAdobeDataset = async (
       otherSales,
     };
   } finally {
+    if (partialDirty) {
+      try {
+        await persistPartial();
+      } catch {
+        // Ignore storage errors while cleaning up.
+      }
+    }
     await session.close();
   }
 };

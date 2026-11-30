@@ -8,8 +8,12 @@
 import {
   ISTOCK_REQUEST_DELAY,
   MAX_RETRIES,
+  MAX_WAF_RETRIES,
   pause,
-  sleep,
+  type SessionOptions,
+  sleepWithSignal,
+  throwIfAborted,
+  WAF_BACKOFF_MS,
 } from './request-pacing';
 
 export const GETTY_ACCOUNT_ORIGIN = 'https://accountmanagement.gettyimages.com';
@@ -113,7 +117,11 @@ export type IstockSession = {
   close: () => Promise<void>;
 };
 
-export const openIstockSession = async (): Promise<IstockSession> => {
+export const openIstockSession = async (
+  options: SessionOptions = {}
+): Promise<IstockSession> => {
+  const { signal, onRateLimitWait } = options;
+  throwIfAborted(signal);
   const accountTab = await openOrReuseTab(
     GETTY_ACCOUNT_ORIGIN,
     GETTY_ACCOUNT_TAB_PATH,
@@ -130,8 +138,12 @@ export const openIstockSession = async (): Promise<IstockSession> => {
   let cooldownUntil = 0;
 
   const executeGet = async (tabId: number, path: string, accept: string) => {
+    throwIfAborted(signal);
     const now = Date.now();
-    if (cooldownUntil > now) await sleep(cooldownUntil - now);
+    if (cooldownUntil > now) {
+      await sleepWithSignal(cooldownUntil - now, signal);
+    }
+    throwIfAborted(signal);
 
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId },
@@ -161,8 +173,12 @@ export const openIstockSession = async (): Promise<IstockSession> => {
     path: string,
     form: Record<string, string>
   ) => {
+    throwIfAborted(signal);
     const now = Date.now();
-    if (cooldownUntil > now) await sleep(cooldownUntil - now);
+    if (cooldownUntil > now) {
+      await sleepWithSignal(cooldownUntil - now, signal);
+    }
+    throwIfAborted(signal);
 
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId: accountTab.tabId },
@@ -197,6 +213,9 @@ export const openIstockSession = async (): Promise<IstockSession> => {
     return injection?.result;
   };
 
+  const isWafBlock = (status: number, text: string) =>
+    status === 403 || /request could not be satisfied/i.test(text);
+
   const runWithRetry = async (
     source: IstockAuthSource,
     path: string,
@@ -205,12 +224,30 @@ export const openIstockSession = async (): Promise<IstockSession> => {
       | undefined
     >
   ): Promise<string> => {
+    let wafAttempts = 0;
     for (let attempt = 0; ; attempt++) {
       const result = await exec();
-      if (!result || result.status === 401 || result.status === 403) {
+      if (!result || result.status === 401) {
         throw new IstockAuthError(source);
       }
       if (isLoginUrl(result.url)) throw new IstockAuthError(source);
+
+      if (isWafBlock(result.status, result.text)) {
+        if (wafAttempts < MAX_WAF_RETRIES) {
+          wafAttempts += 1;
+          const waitMs = WAF_BACKOFF_MS;
+          cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
+          try {
+            await sleepWithSignal(waitMs, signal, (rem) =>
+              onRateLimitWait?.(rem)
+            );
+          } finally {
+            onRateLimitWait?.(null);
+          }
+          continue;
+        }
+        throw new IstockHttpError(result.status || 403, path);
+      }
 
       if (
         (result.status === 429 || result.status >= 500) &&
@@ -222,7 +259,7 @@ export const openIstockSession = async (): Promise<IstockSession> => {
             ? retrySec * 1000
             : 1500 * 2 ** attempt;
         cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
-        await sleep(waitMs);
+        await sleepWithSignal(waitMs, signal);
         continue;
       }
 
@@ -230,7 +267,7 @@ export const openIstockSession = async (): Promise<IstockSession> => {
         throw new IstockHttpError(result.status, path);
       }
 
-      await pause(ISTOCK_REQUEST_DELAY);
+      await pause(ISTOCK_REQUEST_DELAY, 0, signal);
       return result.text;
     }
   };

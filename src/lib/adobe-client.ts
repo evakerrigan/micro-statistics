@@ -7,8 +7,12 @@
 import {
   ADOBE_REQUEST_DELAY,
   MAX_RETRIES,
+  MAX_WAF_RETRIES,
   pause,
-  sleep,
+  type SessionOptions,
+  sleepWithSignal,
+  throwIfAborted,
+  WAF_BACKOFF_MS,
 } from './request-pacing';
 
 export const ADOBE_ORIGIN = 'https://contributor.stock.adobe.com';
@@ -79,7 +83,11 @@ const extractLocalePrefix = (url: string | undefined) => {
  * Finds an open `contributor.stock.adobe.com` tab (or opens `/portfolio` in
  * the background) and returns a session for loading SPA JSON routes.
  */
-export const openAdobeSession = async (): Promise<AdobeSession> => {
+export const openAdobeSession = async (
+  options: SessionOptions = {}
+): Promise<AdobeSession> => {
+  const { signal, onRateLimitWait } = options;
+  throwIfAborted(signal);
   const existing = await chrome.tabs.query({
     url: `${ADOBE_ORIGIN}/*`,
   });
@@ -115,8 +123,12 @@ export const openAdobeSession = async (): Promise<AdobeSession> => {
   let cooldownUntil = 0;
 
   const executeFetch = async (path: string) => {
+    throwIfAborted(signal);
     const now = Date.now();
-    if (cooldownUntil > now) await sleep(cooldownUntil - now);
+    if (cooldownUntil > now) {
+      await sleepWithSignal(cooldownUntil - now, signal);
+    }
+    throwIfAborted(signal);
 
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId: targetTabId },
@@ -171,12 +183,30 @@ export const openAdobeSession = async (): Promise<AdobeSession> => {
   };
 
   const getJson = async <T>(path: string): Promise<T> => {
+    let wafAttempts = 0;
     for (let attempt = 0; ; attempt++) {
       const result = await executeFetch(path);
-      if (!result || result.status === 401 || result.status === 403) {
+      if (!result || result.status === 401) {
         throw new AdobeAuthError();
       }
       if (isLoginUrl(result.url)) throw new AdobeAuthError();
+
+      if (result.status === 403) {
+        if (wafAttempts < MAX_WAF_RETRIES) {
+          wafAttempts += 1;
+          const waitMs = WAF_BACKOFF_MS;
+          cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
+          try {
+            await sleepWithSignal(waitMs, signal, (rem) =>
+              onRateLimitWait?.(rem)
+            );
+          } finally {
+            onRateLimitWait?.(null);
+          }
+          continue;
+        }
+        throw new AdobeHttpError(403, path);
+      }
 
       if (
         (result.status === 429 || result.status >= 500) &&
@@ -188,7 +218,7 @@ export const openAdobeSession = async (): Promise<AdobeSession> => {
             ? retrySec * 1000
             : 1500 * 2 ** attempt;
         cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
-        await sleep(waitMs);
+        await sleepWithSignal(waitMs, signal);
         continue;
       }
 
@@ -196,7 +226,7 @@ export const openAdobeSession = async (): Promise<AdobeSession> => {
         throw new AdobeHttpError(result.status, path);
       }
 
-      await pause(ADOBE_REQUEST_DELAY);
+      await pause(ADOBE_REQUEST_DELAY, 0, signal);
 
       try {
         return JSON.parse(result.text) as T;
