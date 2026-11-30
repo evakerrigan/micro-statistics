@@ -20,6 +20,7 @@ import {
   ShutterstockHttpError,
 } from '@/lib/shutterstock-client';
 import { loadPartialSync, saveDataset } from '@/lib/storage';
+import { formatErrorReport, logSyncEvent } from '@/lib/sync-log';
 import type { Dataset } from '@/types/stock';
 import { formatDate, formatTime } from '@/utils/format';
 import { collectDataset, type SyncProgress } from '../collect';
@@ -75,13 +76,19 @@ const errorMessage = (error: unknown, stock: SyncableStock, t: Translate) => {
     return `${t('sync.istockErrorFormat')} (${error.message})`;
   }
   if (error instanceof ShutterstockHttpError) {
-    return t('sync.errorHttp', { status: error.status });
+    return error.status === 403
+      ? t('sync.errorRateLimit')
+      : t('sync.errorHttp', { status: error.status });
   }
   if (error instanceof AdobeHttpError) {
-    return t('sync.adobeErrorHttp', { status: error.status });
+    return error.status === 403
+      ? t('sync.errorRateLimit')
+      : t('sync.adobeErrorHttp', { status: error.status });
   }
   if (error instanceof IstockHttpError) {
-    return t('sync.istockErrorHttp', { status: error.status });
+    return error.status === 403
+      ? t('sync.errorRateLimit')
+      : t('sync.istockErrorHttp', { status: error.status });
   }
   void stock;
   return error instanceof Error ? error.message : String(error);
@@ -110,6 +117,8 @@ export const SyncPanel = ({
   const [paused, setPaused] = useState(false);
   const [hasPartial, setHasPartial] = useState(false);
   const [rateLimitWaitMs, setRateLimitWaitMs] = useState<number | null>(null);
+  const [failedStep, setFailedStep] = useState<SyncProgress | null>(null);
+  const [copied, setCopied] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const canSync = isExtensionContext();
 
@@ -128,9 +137,25 @@ export const SyncPanel = ({
   const handleSync = async () => {
     setError(null);
     setPaused(false);
+    setFailedStep(null);
+    setCopied(false);
     setRateLimitWaitMs(null);
+    let lastStep = null as SyncProgress | null;
+    logSyncEvent(hasPartial ? 'resume sync' : 'start sync', stock);
+
     const controller = new AbortController();
     abortRef.current = controller;
+    const onProgressUpdate = (nextProgress: SyncProgress) => {
+      if (lastStep?.step !== nextProgress.step) {
+        logSyncEvent(
+          `step=${nextProgress.step} (0/${nextProgress.total})`,
+          stock,
+          nextProgress.step
+        );
+      }
+      lastStep = nextProgress;
+      setProgress(nextProgress);
+    };
     const sessionOptions = {
       signal: controller.signal,
       onRateLimitWait: (rem: number | null) => setRateLimitWaitMs(rem),
@@ -138,18 +163,26 @@ export const SyncPanel = ({
     try {
       const next =
         stock === 'adobe'
-          ? await collectAdobeDataset(setProgress, sessionOptions)
+          ? await collectAdobeDataset(onProgressUpdate, sessionOptions)
           : stock === 'istock'
-            ? await collectIstockDataset(setProgress, sessionOptions)
-            : await collectDataset(setProgress, dataset, sessionOptions);
+            ? await collectIstockDataset(onProgressUpdate, sessionOptions)
+            : await collectDataset(onProgressUpdate, dataset, sessionOptions);
       await saveDataset(next, stock);
+      logSyncEvent(
+        `sync complete: portfolio=${next.portfolio.length}, products=${next.products.length}`,
+        stock
+      );
       setHasPartial(false);
       onSynced(next);
     } catch (e) {
       if (e instanceof SyncPausedError) {
+        logSyncEvent('sync paused by user', stock, lastStep?.step);
         setPaused(true);
         setHasPartial(true);
       } else {
+        const errMsg = e instanceof Error ? e.message : String(e);
+        logSyncEvent(`sync failed: ${errMsg}`, stock, lastStep?.step);
+        setFailedStep(lastStep);
         setError(e);
         const p = await loadPartialSync(stock);
         setHasPartial(Boolean(p));
@@ -158,6 +191,24 @@ export const SyncPanel = ({
       abortRef.current = null;
       setRateLimitWaitMs(null);
       setProgress(null);
+    }
+  };
+
+  const handleCopyReport = async () => {
+    const report = formatErrorReport({
+      stock,
+      error,
+      step: failedStep?.step,
+      done: failedStep?.done,
+      total: failedStep?.total,
+      dataset,
+    });
+    try {
+      await navigator.clipboard.writeText(report);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      // Clipboard API may be blocked in restricted contexts.
     }
   };
 
@@ -270,9 +321,18 @@ export const SyncPanel = ({
       )}
 
       {error !== null && (
-        <p role="alert" className={styles.syncPanel__error}>
-          {errorMessage(error, stock, t)}
-        </p>
+        <div role="alert" className={styles.syncPanel__error}>
+          <p className={styles.syncPanel__errorText}>
+            {errorMessage(error, stock, t)}
+          </p>
+          <button
+            type="button"
+            className={styles.syncPanel__copyBtn}
+            onClick={handleCopyReport}
+          >
+            {copied ? t('sync.reportCopied') : t('sync.copyReport')}
+          </button>
+        </div>
       )}
     </section>
   );

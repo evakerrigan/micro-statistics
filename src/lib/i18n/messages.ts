@@ -58,6 +58,10 @@ export const en = {
   'sync.eta': '~{time} left',
   'sync.rateLimitWait':
     'Stock rate-limited (403) — waiting {time} before resuming',
+  'sync.errorRateLimit':
+    'The stock temporarily blocked frequent requests (403). Progress is saved — wait a bit and click “Resume”.',
+  'sync.copyReport': 'Copy error report',
+  'sync.reportCopied': 'Copied',
   'sync.updatedAt': 'Updated {date} at {time}',
   'sync.updatedLabel': 'updated',
   'sync.noData': 'No data yet — click “Load data”.',
@@ -350,6 +354,10 @@ export const ru: Messages = {
   'sync.eta': 'осталось ~{time}',
   'sync.rateLimitWait':
     'Ограничение стока (403) — пауза {time} перед продолжением',
+  'sync.errorRateLimit':
+    'Сток временно ограничил частые запросы (ошибка 403). Прогресс сохранён — подождите немного и нажмите «Продолжить».',
+  'sync.copyReport': 'Скопировать отчёт об ошибке',
+  'sync.reportCopied': 'Скопировано',
   'sync.updatedAt': 'Данные обновлены {date} в {time}',
   'sync.updatedLabel': 'обновлено',
   'sync.noData': 'Данных пока нет — нажмите «Загрузить данные».',

@@ -1,4 +1,5 @@
 import React, { type ReactNode } from 'react';
+import { formatErrorReport } from '@/lib/sync-log';
 import styles from './error-boundary.module.scss';
 
 type ErrorBoundaryProps = {
@@ -9,6 +10,7 @@ type ErrorBoundaryProps = {
 type ErrorBoundaryState = {
   hasError: boolean;
   error: Error | null;
+  copied: boolean;
 };
 
 class ErrorBoundary extends React.Component<
@@ -17,11 +19,11 @@ class ErrorBoundary extends React.Component<
 > {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, error: null, copied: false };
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, error };
+    return { hasError: true, error, copied: false };
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
@@ -29,7 +31,18 @@ class ErrorBoundary extends React.Component<
   }
 
   private handleReset = () => {
-    this.setState({ hasError: false, error: null });
+    this.setState({ hasError: false, error: null, copied: false });
+  };
+
+  private handleCopy = async () => {
+    const report = formatErrorReport({ error: this.state.error });
+    try {
+      await navigator.clipboard.writeText(report);
+      this.setState({ copied: true });
+      setTimeout(() => this.setState({ copied: false }), 2500);
+    } catch {
+      // Clipboard unavailable.
+    }
   };
 
   render() {
@@ -53,6 +66,13 @@ class ErrorBoundary extends React.Component<
               className={styles['error-boundary__button']}
             >
               Try again
+            </button>
+            <button
+              type="button"
+              onClick={this.handleCopy}
+              className={styles['error-boundary__button']}
+            >
+              {this.state.copied ? 'Copied' : 'Copy error report'}
             </button>
             <button
               type="button"

@@ -15,6 +15,7 @@ import {
   throwIfAborted,
   WAF_BACKOFF_MS,
 } from './request-pacing';
+import { logSyncEvent } from './sync-log';
 
 export const SHUTTERSTOCK_ORIGIN = 'https://submit.shutterstock.com';
 const SHUTTERSTOCK_TAB_PATH = '/en/dashboard';
@@ -157,6 +158,10 @@ export const openShutterstockSession = async (
         if (wafAttempts < MAX_WAF_RETRIES) {
           wafAttempts += 1;
           const waitMs = WAF_BACKOFF_MS;
+          logSyncEvent(
+            `403 WAF wait (${wafAttempts}/${MAX_WAF_RETRIES}) on ${path.split('?')[0]}`,
+            'shutterstock'
+          );
           cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
           try {
             await sleepWithSignal(waitMs, signal, (rem) =>
@@ -167,6 +172,7 @@ export const openShutterstockSession = async (
           }
           continue;
         }
+        logSyncEvent(`403 final on ${path.split('?')[0]}`, 'shutterstock');
         throw new ShutterstockHttpError(403, path);
       }
 
@@ -179,6 +185,10 @@ export const openShutterstockSession = async (
           Number.isFinite(retrySec) && retrySec > 0
             ? retrySec * 1000
             : 1500 * 2 ** attempt;
+        logSyncEvent(
+          `HTTP ${result.status} retry ${attempt + 1}/${MAX_RETRIES} on ${path.split('?')[0]}`,
+          'shutterstock'
+        );
         cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
         await sleepWithSignal(waitMs, signal);
         continue;

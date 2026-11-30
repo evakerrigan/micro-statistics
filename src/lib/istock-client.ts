@@ -15,6 +15,7 @@ import {
   throwIfAborted,
   WAF_BACKOFF_MS,
 } from './request-pacing';
+import { logSyncEvent } from './sync-log';
 
 export const GETTY_ACCOUNT_ORIGIN = 'https://accountmanagement.gettyimages.com';
 const GETTY_ACCOUNT_TAB_PATH = '/Reports/Export';
@@ -236,6 +237,10 @@ export const openIstockSession = async (
         if (wafAttempts < MAX_WAF_RETRIES) {
           wafAttempts += 1;
           const waitMs = WAF_BACKOFF_MS;
+          logSyncEvent(
+            `WAF/403 (${result.status}) wait (${wafAttempts}/${MAX_WAF_RETRIES}) on ${path.split('?')[0]}`,
+            'istock'
+          );
           cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
           try {
             await sleepWithSignal(waitMs, signal, (rem) =>
@@ -246,6 +251,10 @@ export const openIstockSession = async (
           }
           continue;
         }
+        logSyncEvent(
+          `WAF/403 (${result.status}) final on ${path.split('?')[0]}`,
+          'istock'
+        );
         throw new IstockHttpError(result.status || 403, path);
       }
 
@@ -258,6 +267,10 @@ export const openIstockSession = async (
           Number.isFinite(retrySec) && retrySec > 0
             ? retrySec * 1000
             : 1500 * 2 ** attempt;
+        logSyncEvent(
+          `HTTP ${result.status} retry ${attempt + 1}/${MAX_RETRIES} on ${path.split('?')[0]}`,
+          'istock'
+        );
         cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
         await sleepWithSignal(waitMs, signal);
         continue;

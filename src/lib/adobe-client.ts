@@ -14,6 +14,7 @@ import {
   throwIfAborted,
   WAF_BACKOFF_MS,
 } from './request-pacing';
+import { logSyncEvent } from './sync-log';
 
 export const ADOBE_ORIGIN = 'https://contributor.stock.adobe.com';
 const ADOBE_TAB_PATH = '/portfolio';
@@ -195,6 +196,10 @@ export const openAdobeSession = async (
         if (wafAttempts < MAX_WAF_RETRIES) {
           wafAttempts += 1;
           const waitMs = WAF_BACKOFF_MS;
+          logSyncEvent(
+            `403 WAF wait (${wafAttempts}/${MAX_WAF_RETRIES}) on ${path.split('?')[0]}`,
+            'adobe'
+          );
           cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
           try {
             await sleepWithSignal(waitMs, signal, (rem) =>
@@ -205,6 +210,7 @@ export const openAdobeSession = async (
           }
           continue;
         }
+        logSyncEvent(`403 final on ${path.split('?')[0]}`, 'adobe');
         throw new AdobeHttpError(403, path);
       }
 
@@ -217,6 +223,10 @@ export const openAdobeSession = async (
           Number.isFinite(retrySec) && retrySec > 0
             ? retrySec * 1000
             : 1500 * 2 ** attempt;
+        logSyncEvent(
+          `HTTP ${result.status} retry ${attempt + 1}/${MAX_RETRIES} on ${path.split('?')[0]}`,
+          'adobe'
+        );
         cooldownUntil = Math.max(cooldownUntil, Date.now() + waitMs);
         await sleepWithSignal(waitMs, signal);
         continue;

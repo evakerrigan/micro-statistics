@@ -107,10 +107,37 @@
   }
 
   &__error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $spacing-md;
+    flex-wrap: wrap;
     margin: $spacing-md 0 0 0;
     padding: $spacing-sm $spacing-md;
     background: $danger-color-bg;
     color: $danger-color-dark;
     border-radius: 8px;
+  }
+
+  &__errorText {
+    margin: 0;
+    flex: 1;
+    min-width: 200px;
+  }
+
+  &__copyBtn {
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid currentColor;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+
+    &:hover {
+      opacity: 0.8;
+    }
   }
 }
