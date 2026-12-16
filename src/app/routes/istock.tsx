@@ -12,15 +12,29 @@ export const IstockRoute = () => {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    loadDataset('istock').then((stored) => {
-      setDataset(stored);
-      setLoaded(true);
-    });
+    let active = true;
+    loadDataset('istock')
+      .then((stored) => {
+        if (!active) return;
+        setDataset(stored);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
     <div className={styles.dashboard}>
-      <SyncPanel stock="istock" dataset={dataset} onSynced={setDataset} />
+      <SyncPanel
+        stock="istock"
+        dataset={dataset}
+        initialLoading={!loaded}
+        onSynced={setDataset}
+      />
       {loaded && dataset && <StatsView stock="istock" dataset={dataset} />}
       {loaded && dataset && (
         <ClearData stock="istock" onCleared={() => setDataset(null)} />

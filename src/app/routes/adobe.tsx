@@ -12,15 +12,29 @@ export const AdobeRoute = () => {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    loadDataset('adobe').then((stored) => {
-      setDataset(stored);
-      setLoaded(true);
-    });
+    let active = true;
+    loadDataset('adobe')
+      .then((stored) => {
+        if (!active) return;
+        setDataset(stored);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
     <div className={styles.dashboard}>
-      <SyncPanel stock="adobe" dataset={dataset} onSynced={setDataset} />
+      <SyncPanel
+        stock="adobe"
+        dataset={dataset}
+        initialLoading={!loaded}
+        onSynced={setDataset}
+      />
       {loaded && dataset && <StatsView stock="adobe" dataset={dataset} />}
       {loaded && dataset && (
         <ClearData stock="adobe" onCleared={() => setDataset(null)} />

@@ -14,6 +14,14 @@ import {
   throwIfAborted,
   WAF_BACKOFF_MS,
 } from './request-pacing';
+import {
+  isLikelyWaf403,
+  openOrReuseOriginTab,
+  raceWithSignal,
+  REQUEST_TIMEOUT_MS,
+  RequestTimeoutError,
+  safeRemoveTab,
+} from './tab-session';
 import { logSyncEvent, safeUrlPath } from './sync-log';
 
 export const ADOBE_ORIGIN = 'https://contributor.stock.adobe.com';
@@ -45,21 +53,11 @@ export class AdobeFormatError extends Error {
   }
 }
 
-const waitForTabLoad = (tabId: number) =>
-  new Promise<void>((resolve) => {
-    const listener = (id: number, info: chrome.tabs.OnUpdatedInfo) => {
-      if (id === tabId && info.status === 'complete') {
-        chrome.tabs.onUpdated.removeListener(listener);
-        resolve();
-      }
-    };
-    chrome.tabs.onUpdated.addListener(listener);
-  });
-
 export type AdobeSession = {
   /** Detected portal locale prefix, e.g. `ru` or `en`. */
   locale: string;
   getJson: <T>(path: string) => Promise<T>;
+  getAvailableEarnings: () => Promise<number | null>;
   close: () => Promise<void>;
 };
 
@@ -89,43 +87,25 @@ export const openAdobeSession = async (
 ): Promise<AdobeSession> => {
   const { signal, onRateLimitWait } = options;
   throwIfAborted(signal);
-  const existing = await chrome.tabs.query({
-    url: `${ADOBE_ORIGIN}/*`,
-  });
-  const usable = existing.find(
-    (t) =>
-      t.status === 'complete' &&
-      t.id !== undefined &&
-      t.url &&
-      !isLoginUrl(t.url)
-  );
-  let tabId = usable?.id;
-  let tabUrl = usable?.url;
-  let createdTab = false;
-
-  if (tabId === undefined) {
-    const tab = await chrome.tabs.create({
-      url: `${ADOBE_ORIGIN}${ADOBE_TAB_PATH}`,
-      active: false,
-    });
-    tabId = tab.id!;
-    createdTab = true;
-    await waitForTabLoad(tabId);
-    const loaded = await chrome.tabs.get(tabId);
-    tabUrl = loaded.url;
-    if (!loaded.url?.startsWith(`${ADOBE_ORIGIN}/`) || isLoginUrl(loaded.url)) {
-      logSyncEvent(
-        `auth redirect -> ${safeUrlPath(loaded.url)}`,
-        'adobe',
-        'connect'
-      );
-      await chrome.tabs.remove(tabId);
-      throw new AdobeAuthError();
+  const handle = await openOrReuseOriginTab(
+    ADOBE_ORIGIN,
+    ADOBE_TAB_PATH,
+    isLoginUrl,
+    {
+      signal,
+      onAuthRedirect: (url) => {
+        logSyncEvent(
+          `auth redirect -> ${safeUrlPath(url)}`,
+          'adobe',
+          'connect'
+        );
+        return new AdobeAuthError();
+      },
     }
-  }
-
-  const locale = extractLocalePrefix(tabUrl);
-  const targetTabId = tabId;
+  );
+  const targetTabId = handle.tabId;
+  const createdTab = handle.created;
+  const locale = extractLocalePrefix(handle.url);
   let cooldownUntil = 0;
 
   const executeFetch = async (path: string) => {
@@ -136,69 +116,97 @@ export const openAdobeSession = async (
     }
     throwIfAborted(signal);
 
-    const [injection] = await chrome.scripting.executeScript({
-      target: { tabId: targetTabId },
-      world: 'MAIN',
-      args: [path],
-      // Runs inside contributor.stock.adobe.com: must be self-contained.
-      func: async (url: string) => {
-        const findCsrf = (): string => {
-          const meta = document
-            .querySelector('meta[name="csrf-token"], meta[name="_csrf"]')
-            ?.getAttribute('content');
-          if (meta) return meta;
-          const input = document
-            .querySelector('input[name="_csrf"]')
-            ?.getAttribute('value');
-          if (input) return input;
-          const win = window as unknown as Record<string, unknown>;
-          if (typeof win.csrfToken === 'string' && win.csrfToken) {
-            return win.csrfToken;
-          }
-          for (const script of document.scripts) {
-            const text = script.textContent ?? '';
-            const m =
-              /["']?csrf(?:Token|_?token)["']?\s*[:=]\s*["']([^"']+)["']/i.exec(
-                text
-              );
-            if (m?.[1]) return m[1];
-          }
-          return '';
-        };
+    const [injection] = await raceWithSignal(
+      chrome.scripting.executeScript({
+        target: { tabId: targetTabId },
+        world: 'MAIN',
+        args: [path, REQUEST_TIMEOUT_MS],
+        // Runs inside contributor.stock.adobe.com: must be self-contained.
+        func: async (url: string, timeoutMs: number) => {
+          const findCsrf = (): string => {
+            const meta = document
+              .querySelector('meta[name="csrf-token"], meta[name="_csrf"]')
+              ?.getAttribute('content');
+            if (meta) return meta;
+            const input = document
+              .querySelector('input[name="_csrf"]')
+              ?.getAttribute('value');
+            if (input) return input;
+            const win = window as unknown as Record<string, unknown>;
+            if (typeof win.csrfToken === 'string' && win.csrfToken) {
+              return win.csrfToken;
+            }
+            for (const script of document.scripts) {
+              const text = script.textContent ?? '';
+              const m =
+                /["']?csrf(?:Token|_?token)["']?\s*[:=]\s*["']([^"']+)["']/i.exec(
+                  text
+                );
+              if (m?.[1]) return m[1];
+            }
+            return '';
+          };
 
-        const csrf = findCsrf();
-        const headers: Record<string, string> = {
-          accept: 'application/json',
-          'x-requested-with': 'XMLHttpRequest',
-        };
-        if (csrf) headers['csrf-token'] = csrf;
+          const csrf = findCsrf();
+          const headers: Record<string, string> = {
+            accept: 'application/json',
+            'x-requested-with': 'XMLHttpRequest',
+          };
+          if (csrf) headers['csrf-token'] = csrf;
 
-        const res = await fetch(url, {
-          credentials: 'same-origin',
-          headers,
-        });
-        return {
-          status: res.status,
-          url: res.url,
-          retryAfter: res.headers.get('retry-after'),
-          text: await res.text(),
-        };
-      },
-    });
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), timeoutMs);
+          try {
+            const res = await fetch(url, {
+              credentials: 'same-origin',
+              headers,
+              signal: controller.signal,
+            });
+            return {
+              status: res.status,
+              url: res.url,
+              retryAfter: res.headers.get('retry-after'),
+              text: await res.text(),
+            };
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+      }),
+      signal,
+      REQUEST_TIMEOUT_MS + 5000
+    );
     return injection?.result;
   };
 
   const getJson = async <T>(path: string): Promise<T> => {
     let wafAttempts = 0;
     for (let attempt = 0; ; attempt++) {
-      const result = await executeFetch(path);
+      let result: Awaited<ReturnType<typeof executeFetch>>;
+      try {
+        result = await executeFetch(path);
+      } catch (err) {
+        if (err instanceof RequestTimeoutError && attempt < MAX_RETRIES) {
+          const waitMs = 1500 * 2 ** attempt;
+          logSyncEvent(
+            `Timeout retry ${attempt + 1}/${MAX_RETRIES} on ${path.split('?')[0]}`,
+            'adobe'
+          );
+          await sleepWithSignal(waitMs, signal);
+          continue;
+        }
+        throw err;
+      }
       if (!result || result.status === 401) {
         throw new AdobeAuthError();
       }
       if (isLoginUrl(result.url)) throw new AdobeAuthError();
 
       if (result.status === 403) {
-        if (wafAttempts < MAX_WAF_RETRIES) {
+        if (
+          wafAttempts < MAX_WAF_RETRIES &&
+          isLikelyWaf403(result.text, result.retryAfter)
+        ) {
           wafAttempts += 1;
           const waitMs = WAF_BACKOFF_MS;
           logSyncEvent(
@@ -251,9 +259,71 @@ export const openAdobeSession = async (
     }
   };
 
-  const close = async () => {
-    if (createdTab) await chrome.tabs.remove(targetTabId);
+  const getAvailableEarnings = async (): Promise<number | null> => {
+    try {
+      throwIfAborted(signal);
+      const [injection] = await raceWithSignal(
+        chrome.scripting.executeScript({
+          target: { tabId: targetTabId },
+          world: 'MAIN',
+          func: () => {
+            const parseMoneyText = (raw: string): number | null => {
+              const cleaned = raw.replace(/\u00a0/g, ' ').trim();
+              const m = /(\d[\d\s.,]*)/.exec(cleaned);
+              if (!m) return null;
+              let num = m[1].replace(/\s+/g, '');
+              if (/,\d{2}$/.test(num)) {
+                num = num.replace(/\./g, '').replace(',', '.');
+              } else {
+                num = num.replace(/,/g, '');
+              }
+              const parsed = Number(num);
+              return Number.isFinite(parsed) ? parsed : null;
+            };
+
+            const payoutLinks = Array.from(
+              document.querySelectorAll('a[href*="payout"]')
+            );
+            for (const link of payoutLinks) {
+              const text =
+                link.textContent?.trim() ||
+                link.parentElement?.textContent?.trim() ||
+                '';
+              const val = parseMoneyText(text);
+              if (val !== null) return val;
+            }
+
+            const labels = /доступные поступления|available earnings/i;
+            const candidates = Array.from(
+              document.querySelectorAll('div, span, p, section')
+            );
+            for (const el of candidates) {
+              if (el.children.length > 0) continue;
+              const txt = el.textContent?.trim() ?? '';
+              if (!labels.test(txt)) continue;
+              const parentText = el.parentElement?.textContent ?? '';
+              const afterLabel = parentText.slice(
+                parentText.toLowerCase().indexOf(txt.toLowerCase()) + txt.length
+              );
+              const val = parseMoneyText(afterLabel);
+              if (val !== null) return val;
+            }
+            return null;
+          },
+        }),
+        signal,
+        10_000
+      );
+      return injection?.result ?? null;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'SyncPausedError') throw err;
+      return null;
+    }
   };
 
-  return { locale, getJson, close };
+  const close = async () => {
+    if (createdTab) await safeRemoveTab(targetTabId);
+  };
+
+  return { locale, getJson, getAvailableEarnings, close };
 };

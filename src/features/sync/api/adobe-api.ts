@@ -35,13 +35,24 @@ const mediaKindOf = (typeId: unknown): MediaKind =>
 type OverviewResponse = {
   sales?: {
     downloads?: { total?: { number?: number } };
-    earnings?: { total?: { amount?: number; currencyCode?: string } };
+    earnings?: {
+      total?: { amount?: number; currencyCode?: string };
+      unpaid?: { amount?: number };
+      available?: { amount?: number };
+    };
   };
+  payout?: {
+    available?: { amount?: number };
+    balance?: { amount?: number };
+  };
+  balance?: { amount?: number };
+  unpaid?: { amount?: number };
 };
 
 export type AdobeOverview = {
   totalEarnings: number;
   totalDownloads: number;
+  unpaidBalance: number | null;
 };
 
 export const fetchAdobeOverview = async (
@@ -57,7 +68,22 @@ export const fetchAdobeOverview = async (
       'statistics/overview missing earnings or downloads'
     );
   }
-  return { totalEarnings, totalDownloads };
+  const balanceCandidates = [
+    data?.sales?.earnings?.unpaid?.amount,
+    data?.sales?.earnings?.available?.amount,
+    data?.payout?.available?.amount,
+    data?.payout?.balance?.amount,
+    data?.balance?.amount,
+    data?.unpaid?.amount,
+  ];
+  let unpaidBalance: number | null = null;
+  for (const c of balanceCandidates) {
+    if (c !== undefined && c !== null && Number.isFinite(Number(c))) {
+      unpaidBalance = Number(c);
+      break;
+    }
+  }
+  return { totalEarnings, totalDownloads, unpaidBalance };
 };
 
 // --- Daily / Monthly Insights Series (No 3-Year Clamp) -----------------------
@@ -269,13 +295,14 @@ export const fetchAdobeSalesWindow = async (
   session: AdobeSession,
   startDate: string,
   endDate: string,
-  onPage?: (page: number, pages: number) => void
+  onPage?: (page: number, pages: number, pageRows: AdobeSaleRow[]) => void,
+  startPage = 1
 ): Promise<AdobeSalesWindowResult> => {
   const rows: AdobeSaleRow[] = [];
   let windowTotalEarnings = 0;
   let windowTotalDownloads = 0;
 
-  for (let page = 1; ; page++) {
+  for (let page = Math.max(1, startPage); ; page++) {
     const params = new URLSearchParams({
       end_date: endDate,
       start_date: startDate,
@@ -301,13 +328,14 @@ export const fetchAdobeSalesWindow = async (
         Number(data.sales?.chartData?.activityDownloads?.total ?? 0) || 0;
     }
 
+    const pageRows: AdobeSaleRow[] = [];
     for (const raw of history) {
       if (raw.id === undefined || raw.id === null) continue;
       const date = toIsoDay(raw.saleDate);
       if (!date) continue;
       const amount =
         Number(raw.commissionAmount ?? raw.commission?.amount ?? 0) || 0;
-      rows.push({
+      const row: AdobeSaleRow = {
         mediaId: String(raw.id),
         mediaType: mediaKindOf(raw.assetType),
         isIllustration: raw.assetType === 2 || raw.assetType === 3,
@@ -316,11 +344,13 @@ export const fetchAdobeSalesWindow = async (
         license: normalizeAdobeLicense(raw.transactionType),
         headline: (raw.title ?? raw.originalName ?? '').trim(),
         thumbUrl: raw.thumbnailUrl ?? '',
-      });
+      };
+      pageRows.push(row);
+      rows.push(row);
     }
 
     const pages = Number(data.view?.pagination?.pages ?? 1) || 1;
-    onPage?.(page, pages);
+    onPage?.(page, pages, pageRows);
     if (page >= pages || !history.length) break;
   }
 

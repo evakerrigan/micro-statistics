@@ -212,6 +212,15 @@ export const StatsView = ({
               : formatMoney(stats.revenuePerPortfolioPhoto)}
           </div>
         </div>
+        <div className={styles.tile}>
+          <div className={styles.tile__label}>{t('stats.unpaidBalance')}</div>
+          <div className={styles.tile__value}>
+            {dataset.unpaidBalance === undefined ||
+            dataset.unpaidBalance === null
+              ? '—'
+              : formatMoney(dataset.unpaidBalance)}
+          </div>
+        </div>
       </div>
 
       <h2 className={styles.sectionTitle}>{t('stats.licensesTitle')}</h2>

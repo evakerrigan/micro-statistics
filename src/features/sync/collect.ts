@@ -3,9 +3,11 @@ import {
   type SessionOptions,
   SHUTTERSTOCK_REQUEST_DELAY,
 } from '@/lib/request-pacing';
-import { openShutterstockSession } from '@/lib/shutterstock-client';
 import {
-  clearPartialSync,
+  openShutterstockSession,
+  ShutterstockFormatError,
+} from '@/lib/shutterstock-client';
+import {
   loadPartialSync,
   loadSyncCache,
   savePartialSync,
@@ -52,7 +54,7 @@ export type SyncProgress = {
 
 type OnProgress = (progress: SyncProgress) => void;
 
-const MAX_PORTFOLIO_PAGES = 500;
+const MAX_PORTFOLIO_PAGES = 5000;
 const CONCURRENCY = 1;
 const CHECKPOINT_EVERY = 10;
 const PARTIAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -60,14 +62,18 @@ const SHUTTERSTOCK_AVG_REQ_MS = avgDelayMs(SHUTTERSTOCK_REQUEST_DELAY) + 350;
 
 type ShutterstockPartialSync = {
   updatedAt: number;
+  accountId?: string;
   photoPagesDone: number[];
   photoItems: PortfolioItem[];
   photoTotal?: number;
+  photoHeadIds?: string[];
   videoPagesDone: number[];
   videoItems: PortfolioItem[];
   videoTotal?: number;
+  videoHeadIds?: string[];
   portfolioComplete?: boolean;
   monthAggregates: Record<string, AggregateDay[]>;
+  monthSignatures?: Record<string, string>;
 };
 
 const monthKeyOf = (d: Date) =>
@@ -106,12 +112,20 @@ const fetchMediaPortfolio = async (
   savedItems: PortfolioItem[],
   savedPagesDone: number[],
   savedTotal: number | undefined,
+  savedHeadIds: string[] | undefined,
   onCheckpoint: (
     items: PortfolioItem[],
     pagesDone: number[],
-    total: number
+    total: number,
+    headIds: string[]
   ) => Promise<void>,
-  onPageDone: (totalKnownPages: number) => void
+  onMemoryUpdate: (
+    items: PortfolioItem[],
+    pagesDone: number[],
+    total: number,
+    headIds: string[]
+  ) => void,
+  onPageDone: (totalKnownPages: number, pagesDoneCount: number) => void
 ): Promise<PortfolioItem[]> => {
   if (expectedTotal === 0) return [];
   const byId = new Map<string, PortfolioItem>(
@@ -120,14 +134,33 @@ const fetchMediaPortfolio = async (
   const doneSet = new Set<number>(savedPagesDone);
 
   let total = savedTotal ?? expectedTotal;
-  if (!doneSet.has(1)) {
+  let headIds = savedHeadIds ?? [];
+  const isResuming = doneSet.size > 0;
+  if (!doneSet.has(1) || isResuming) {
     const first = await fetchPortfolioPage(session, mediaType, 1);
+    const newHeadIds = first.items.slice(0, 5).map((item) => item.id);
+    const newTotal = first.total ?? expectedTotal;
+    if (expectedTotal > 0 && first.items.length === 0 && newTotal > 0) {
+      throw new ShutterstockFormatError(
+        `empty ${mediaType} portfolio page 1 despite expectedTotal=${newTotal}`
+      );
+    }
+    const drifted =
+      isResuming &&
+      (newTotal !== total ||
+        newHeadIds.length !== headIds.length ||
+        newHeadIds.some((id, idx) => id !== headIds[idx]));
+    if (drifted) {
+      doneSet.clear();
+    }
     for (const item of first.items) byId.set(item.id, item);
-    total = first.total ?? expectedTotal;
+    total = newTotal;
+    headIds = newHeadIds;
     doneSet.add(1);
+    onMemoryUpdate([...byId.values()], [...doneSet], total, headIds);
     if (first.items.length === 0) {
-      await onCheckpoint([...byId.values()], [...doneSet], total);
-      onPageDone(1);
+      await onCheckpoint([...byId.values()], [...doneSet], total, headIds);
+      onPageDone(1, doneSet.size);
       return [...byId.values()];
     }
   }
@@ -136,7 +169,7 @@ const fetchMediaPortfolio = async (
     MAX_PORTFOLIO_PAGES,
     Math.max(1, Math.ceil(total / PORTFOLIO_PAGE_SIZE))
   );
-  onPageDone(pageCount);
+  onPageDone(pageCount, doneSet.size);
 
   const remainingPages = Array.from(
     { length: pageCount },
@@ -147,17 +180,24 @@ const fetchMediaPortfolio = async (
     let sinceSave = 0;
     await runPool(remainingPages, CONCURRENCY, async (page) => {
       const res = await fetchPortfolioPage(session, mediaType, page);
+      if (res.items.length === 0 && byId.size < total) {
+        throw new ShutterstockFormatError(
+          `empty ${mediaType} portfolio page ${page} (${byId.size}/${total})`
+        );
+      }
       for (const item of res.items) byId.set(item.id, item);
       doneSet.add(page);
       sinceSave += 1;
-      onPageDone(pageCount);
+      onMemoryUpdate([...byId.values()], [...doneSet], total, headIds);
+      onPageDone(pageCount, doneSet.size);
       if (sinceSave >= CHECKPOINT_EVERY) {
         sinceSave = 0;
-        await onCheckpoint([...byId.values()], [...doneSet], total);
+        await onCheckpoint([...byId.values()], [...doneSet], total, headIds);
       }
     });
   }
-  await onCheckpoint([...byId.values()], [...doneSet], total);
+  await onCheckpoint([...byId.values()], [...doneSet], total, headIds);
+  onPageDone(pageCount, doneSet.size);
   return [...byId.values()];
 };
 
@@ -167,6 +207,7 @@ const fetchFullPortfolio = async (
   videoExpected: number,
   partial: ShutterstockPartialSync,
   savePartial: () => Promise<void>,
+  markDirty: () => void,
   onProgress: OnProgress
 ): Promise<PortfolioItem[]> => {
   if (partial.portfolioComplete) {
@@ -205,15 +246,24 @@ const fetchFullPortfolio = async (
     partial.photoItems,
     partial.photoPagesDone,
     partial.photoTotal,
-    async (items, pagesDone, total) => {
+    partial.photoHeadIds,
+    async (items, pagesDone, total, headIds) => {
       partial.photoItems = items;
       partial.photoPagesDone = pagesDone;
       partial.photoTotal = total;
+      partial.photoHeadIds = headIds;
       await savePartial();
     },
-    (actualPages) => {
+    (items, pagesDone, total, headIds) => {
+      partial.photoItems = items;
+      partial.photoPagesDone = pagesDone;
+      partial.photoTotal = total;
+      partial.photoHeadIds = headIds;
+      markDirty();
+    },
+    (actualPages, pagesDoneCount) => {
       photoPages = actualPages;
-      done = partial.photoPagesDone.length + partial.videoPagesDone.length;
+      done = pagesDoneCount + partial.videoPagesDone.length;
       onProgress({
         step: 'portfolio',
         done,
@@ -229,15 +279,24 @@ const fetchFullPortfolio = async (
     partial.videoItems,
     partial.videoPagesDone,
     partial.videoTotal,
-    async (items, pagesDone, total) => {
+    partial.videoHeadIds,
+    async (items, pagesDone, total, headIds) => {
       partial.videoItems = items;
       partial.videoPagesDone = pagesDone;
       partial.videoTotal = total;
+      partial.videoHeadIds = headIds;
       await savePartial();
     },
-    (actualPages) => {
+    (items, pagesDone, total, headIds) => {
+      partial.videoItems = items;
+      partial.videoPagesDone = pagesDone;
+      partial.videoTotal = total;
+      partial.videoHeadIds = headIds;
+      markDirty();
+    },
+    (actualPages, pagesDoneCount) => {
       videoPages = actualPages;
-      done = partial.photoPagesDone.length + partial.videoPagesDone.length;
+      done = partial.photoPagesDone.length + pagesDoneCount;
       onProgress({
         step: 'portfolio',
         done,
@@ -272,31 +331,55 @@ export const collectDataset = async (
     avgRequestMs: SHUTTERSTOCK_AVG_REQ_MS,
   });
   const session = await openShutterstockSession(sessionOptions);
-  const cache: SyncCache = await loadSyncCache('shutterstock');
-  const storedPartial =
-    await loadPartialSync<ShutterstockPartialSync>('shutterstock');
-  const partial: ShutterstockPartialSync =
-    storedPartial && Date.now() - storedPartial.updatedAt < PARTIAL_TTL_MS
-      ? storedPartial
-      : {
-          updatedAt: Date.now(),
-          photoPagesDone: [],
-          photoItems: [],
-          videoPagesDone: [],
-          videoItems: [],
-          monthAggregates: {},
-        };
   let partialDirty = false;
+  let cacheDirty = false;
+  let cache: SyncCache = { version: 1, months: {} };
+  let partial: ShutterstockPartialSync = {
+    updatedAt: Date.now(),
+    photoPagesDone: [],
+    photoItems: [],
+    videoPagesDone: [],
+    videoItems: [],
+    monthAggregates: {},
+  };
   const persistPartial = async () => {
     partial.updatedAt = Date.now();
     await savePartialSync('shutterstock', partial);
     partialDirty = false;
   };
-  let cacheDirty = false;
 
   try {
+    cache = await loadSyncCache('shutterstock');
+    const storedPartial =
+      await loadPartialSync<ShutterstockPartialSync>('shutterstock');
+    if (
+      storedPartial &&
+      Date.now() - storedPartial.updatedAt < PARTIAL_TTL_MS
+    ) {
+      partial = storedPartial;
+    }
     const now = new Date();
     const user = await fetchCurrentUser(session);
+    if (cache.accountId && cache.accountId !== user.accountId) {
+      cache = { version: 1, accountId: user.accountId, months: {} };
+      cacheDirty = true;
+    } else if (cache.accountId !== user.accountId) {
+      cache.accountId = user.accountId;
+      cacheDirty = true;
+    }
+    if (partial.accountId && partial.accountId !== user.accountId) {
+      partial = {
+        updatedAt: Date.now(),
+        accountId: user.accountId,
+        photoPagesDone: [],
+        photoItems: [],
+        videoPagesDone: [],
+        videoItems: [],
+        monthAggregates: {},
+      };
+    } else {
+      partial.accountId = user.accountId;
+    }
     const summary = await fetchEarningsSummary(session);
     const mediaSummary = await fetchMediaSummary(session);
     const graphMonths = await fetchEarningsGraph(session, user.createTime, now);
@@ -307,6 +390,9 @@ export const collectDataset = async (
       mediaSummary.videoCount,
       partial,
       persistPartial,
+      () => {
+        partialDirty = true;
+      },
       onProgress
     );
     partialDirty = true;
@@ -340,9 +426,14 @@ export const collectDataset = async (
     const fetchedAggregates = new Map<string, AggregateDay[]>(
       Object.entries(partial.monthAggregates)
     );
-    const pendingMonths = monthsToFetch.filter(
-      (gm) => !fetchedAggregates.has(gm.month)
-    );
+    const savedSignatures = partial.monthSignatures ?? {};
+    const pendingMonths = monthsToFetch.filter((gm) => {
+      const isOpen = gm.month >= previousMonth;
+      if (!fetchedAggregates.has(gm.month)) return true;
+      if (savedSignatures[gm.month] !== gm.signature) return true;
+      // Open months can change between pauses without changing a prior signature.
+      return isOpen && savedSignatures[gm.month] === undefined;
+    });
     if (pendingMonths.length > 0) {
       let monthsDone = monthsToFetch.length - pendingMonths.length;
       onProgress({
@@ -356,6 +447,10 @@ export const collectDataset = async (
         const days = await fetchMonthAggregate(session, year, month);
         fetchedAggregates.set(gm.month, days);
         partial.monthAggregates[gm.month] = days;
+        partial.monthSignatures = {
+          ...(partial.monthSignatures ?? {}),
+          [gm.month]: gm.signature,
+        };
         partialDirty = true;
         monthsDone += 1;
         onProgress({
@@ -416,29 +511,15 @@ export const collectDataset = async (
         0
       );
       const monthDiff = roundMoney(gm.total - daysSum);
-      if (Math.abs(monthDiff) >= 0.005) {
-        const fallbackDate = `${gm.month}-01`;
-        const missingLicense = findMissingGraphLicense(gm, days) ?? null;
-        const base = nextDays[fallbackDate] ?? {
-          earnings: 0,
-          downloads: 0,
-          assetKey: '',
-          assetRows: [],
-          otherRows: [],
-        };
-        nextDays[fallbackDate] = {
-          ...base,
-          otherRows: [
-            ...base.otherRows,
-            {
-              date: fallbackDate,
+      const monthAdjustment: Sale | undefined =
+        Math.abs(monthDiff) >= 0.005
+          ? {
+              date: `${gm.month}-01`,
               amount: monthDiff,
               count: 0,
-              license: missingLicense,
-            },
-          ],
-        };
-      }
+              license: findMissingGraphLicense(gm, days) ?? null,
+            }
+          : undefined;
 
       pendingPerMonth.set(gm.month, pending);
       cache.months[gm.month] = {
@@ -447,6 +528,7 @@ export const collectDataset = async (
         // otherwise stamp it once the last pending day of the month completes.
         signature: pending === 0 ? gm.signature : '',
         days: nextDays,
+        monthAdjustment,
       };
       cacheDirty = true;
     }
@@ -500,14 +582,17 @@ export const collectDataset = async (
     }
 
     if (cacheDirty) await saveSyncCache(cache, 'shutterstock');
-    await clearPartialSync('shutterstock');
     partialDirty = false;
+
+    const unpaidBalance =
+      summary.unpaidBalance ?? (await session.getUnpaidEarnings());
 
     return assembleDataset({
       cache,
       activeMonthKeys: activeMonths.map((m) => m.month),
       portfolio,
       shutterstockTotal: summary.total,
+      unpaidBalance,
       shutterstockDownloads: summary.count,
       photoCount: mediaSummary.photoCount,
       videoCount: mediaSummary.videoCount,
@@ -624,6 +709,7 @@ type AssembleInput = {
   activeMonthKeys: string[];
   portfolio: PortfolioItem[];
   shutterstockTotal: number;
+  unpaidBalance?: number | null;
   shutterstockDownloads: number;
   photoCount: number;
   videoCount: number;
@@ -634,6 +720,7 @@ export const assembleDataset = ({
   activeMonthKeys,
   portfolio,
   shutterstockTotal,
+  unpaidBalance = null,
   shutterstockDownloads,
   photoCount,
   videoCount,
@@ -671,6 +758,9 @@ export const assembleDataset = ({
         otherSales.push(other);
       }
     }
+    if (month.monthAdjustment) {
+      otherSales.push(month.monthAdjustment);
+    }
   }
 
   // Group all known assets (portfolio + sold deleted assets) by upload date.
@@ -701,6 +791,7 @@ export const assembleDataset = ({
   return {
     syncedAt: new Date().toISOString(),
     shutterstockTotal,
+    unpaidBalance,
     shutterstockDownloads,
     portfolioSize: photoCount + videoCount || portfolio.length,
     photoCount,

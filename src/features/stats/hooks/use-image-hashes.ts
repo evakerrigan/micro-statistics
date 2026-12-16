@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { loadImageHashes, saveImageHashes } from '@/lib/storage';
+import { loadImageHashes, mergeImageHashes } from '@/lib/storage';
 import type { ImageFingerprint } from '@/types/stock';
 import { computeMissingFingerprints, HASH_VERSION } from '../utils/image-hash';
 
@@ -32,7 +32,19 @@ export const useImageHashes = (
 
   useEffect(() => {
     let cancelled = false;
-    loadImageHashes().then(async (stored) => {
+    const controller = new AbortController();
+
+    const run = async () => {
+      let stored: Record<string, ImageFingerprint> = {};
+      try {
+        stored = await loadImageHashes();
+      } catch {
+        if (!cancelled) {
+          setReady(true);
+          setStatus({ running: false, done: 0, total: 0, failed: 0 });
+        }
+        return;
+      }
       if (cancelled) return;
       setHashes(stored);
       setReady(true);
@@ -61,26 +73,41 @@ export const useImageHashes = (
             total: batch.total,
             failed: batch.failed,
           });
-          if (batch.snapshot) {
-            setHashes(batch.snapshot);
-            void saveImageHashes(batch.snapshot);
+          if (batch.snapshot && Object.keys(batch.snapshot).length > 0) {
+            const delta = batch.snapshot;
+            setHashes((prev) => ({ ...prev, ...delta }));
+            void mergeImageHashes(delta).catch(() => {});
           }
-        }
+        },
+        controller.signal
       );
       if (cancelled) return;
-      setHashes(result.hashes);
-      await saveImageHashes(result.hashes);
-      if (cancelled) return;
-      setStatus({
-        running: false,
-        done: missing.length,
-        total: missing.length,
-        failed: result.failed,
-      });
-    });
+      try {
+        if (Object.keys(result.added).length > 0) {
+          const merged = await mergeImageHashes(result.added);
+          if (!cancelled) setHashes(merged);
+        } else {
+          setHashes(result.hashes);
+        }
+      } catch {
+        setHashes(result.hashes);
+      } finally {
+        if (!cancelled) {
+          setStatus({
+            running: false,
+            done: missing.length,
+            total: missing.length,
+            failed: result.failed,
+          });
+        }
+      }
+    };
+
+    void run();
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [items, enabled, attempt]);
 

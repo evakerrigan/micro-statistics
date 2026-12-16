@@ -25,6 +25,10 @@ const IMAGE_HASHES_KEY = 'all:imageHashes';
 const ASSET_MATCH_OVERRIDES_KEY = 'all:assetMatches';
 const SHOOT_GROUPING_KEY = 'all:shootGrouping';
 const AUTO_HASH_KEY = 'all:autoHash';
+const SYNC_LOCK_BASE = 'syncLock';
+const CLEAR_GEN_BASE = 'clearGen';
+const SYNC_LOCK_TTL_MS = 2 * 60 * 1000;
+export const PARTIAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type ShootGroupingMode = 'date' | 'similarity';
 
@@ -144,12 +148,117 @@ export const savePartialSync = <T>(stock: StockId, state: T) =>
 export const clearPartialSync = (stock: StockId) =>
   removeRaw([stockKey(stock, PARTIAL_SYNC_BASE)]);
 
+/** Returns true only when a partial sync checkpoint is fresh and contains saved progress. */
+export const isUsablePartialSync = (raw: unknown): boolean => {
+  if (!raw || typeof raw !== 'object') return false;
+  const p = raw as Record<string, unknown>;
+  if (
+    typeof p.updatedAt !== 'number' ||
+    Date.now() - p.updatedAt >= PARTIAL_TTL_MS
+  ) {
+    return false;
+  }
+  if (
+    Array.isArray(p.photoPagesDone) &&
+    (p.photoPagesDone.length > 0 ||
+      (Array.isArray(p.videoPagesDone) && p.videoPagesDone.length > 0) ||
+      (p.monthAggregates &&
+        typeof p.monthAggregates === 'object' &&
+        Object.keys(p.monthAggregates as object).length > 0) ||
+      Boolean(p.portfolioComplete))
+  ) {
+    return true;
+  }
+  if (
+    typeof p.portfolioPagesDone === 'number' &&
+    (p.portfolioPagesDone > 0 || Boolean(p.portfolioComplete))
+  ) {
+    return true;
+  }
+  if (
+    (typeof p.espDownloadPagesDone === 'number' &&
+      p.espDownloadPagesDone > 0) ||
+    (Array.isArray(p.batchIdsDone) && p.batchIdsDone.length > 0) ||
+    Boolean(p.espDownloadsComplete) ||
+    Boolean(p.portfolioComplete)
+  ) {
+    return true;
+  }
+  return false;
+};
+
+type SyncLockEntry = { ownerId: string; updatedAt: number };
+
+export const acquireSyncLock = async (
+  stock: StockId,
+  ownerId: string
+): Promise<boolean> => {
+  const key = stockKey(stock, SYNC_LOCK_BASE);
+  const existing = await readRaw<SyncLockEntry>(key);
+  const now = Date.now();
+  if (
+    existing &&
+    existing.ownerId !== ownerId &&
+    now - existing.updatedAt < SYNC_LOCK_TTL_MS
+  ) {
+    return false;
+  }
+  await writeRaw(key, { ownerId, updatedAt: now } satisfies SyncLockEntry);
+  const confirm = await readRaw<SyncLockEntry>(key);
+  return confirm?.ownerId === ownerId;
+};
+
+export const refreshSyncLock = async (
+  stock: StockId,
+  ownerId: string
+): Promise<void> => {
+  const key = stockKey(stock, SYNC_LOCK_BASE);
+  const existing = await readRaw<SyncLockEntry>(key);
+  if (!existing || existing.ownerId === ownerId) {
+    await writeRaw(key, {
+      ownerId,
+      updatedAt: Date.now(),
+    } satisfies SyncLockEntry);
+  }
+};
+
+export const releaseSyncLock = async (
+  stock: StockId,
+  ownerId: string
+): Promise<void> => {
+  const key = stockKey(stock, SYNC_LOCK_BASE);
+  const existing = await readRaw<SyncLockEntry>(key);
+  if (existing?.ownerId === ownerId) {
+    await removeRaw([key]);
+  }
+};
+
+export const getClearGeneration = async (stock: StockId): Promise<number> =>
+  (await readRaw<number>(stockKey(stock, CLEAR_GEN_BASE))) ?? 0;
+
+export const clearGenerationKey = (stock: StockId) =>
+  stockKey(stock, CLEAR_GEN_BASE);
+
+const bumpClearGeneration = async (stock: StockId): Promise<void> => {
+  const current = await getClearGeneration(stock);
+  await writeRaw(stockKey(stock, CLEAR_GEN_BASE), current + 1);
+};
+
 export const loadImageHashes = async (): Promise<
   Record<string, ImageFingerprint>
 > => (await readRaw<Record<string, ImageFingerprint>>(IMAGE_HASHES_KEY)) ?? {};
 
 export const saveImageHashes = (hashes: Record<string, ImageFingerprint>) =>
   writeRaw(IMAGE_HASHES_KEY, hashes);
+
+export const mergeImageHashes = async (
+  entries: Record<string, ImageFingerprint>
+): Promise<Record<string, ImageFingerprint>> => {
+  const latest = await loadImageHashes();
+  const merged = { ...latest, ...entries };
+  await writeRaw(IMAGE_HASHES_KEY, merged);
+  return merged;
+};
 
 export const loadAssetMatchOverrides =
   async (): Promise<AssetMatchOverrides> => {
@@ -226,6 +335,7 @@ export const clearStockData = async (stock: StockId): Promise<void> => {
   const keys = bases.map((b) => stockKey(stock, b));
   if (stock === 'shutterstock') keys.push(...bases);
   await removeRaw(keys);
+  await bumpClearGeneration(stock);
 };
 
 /**
@@ -234,10 +344,16 @@ export const clearStockData = async (stock: StockId): Promise<void> => {
  * years, and the theme / language choice.
  */
 export const clearAllData = async (): Promise<void> => {
+  const gens = await Promise.all(
+    STOCK_IDS.map(async (id) => [id, await getClearGeneration(id)] as const)
+  );
   if (hasChromeStorage()) await chrome.storage.local.clear();
   try {
     localStorage.clear();
   } catch {
     // Nothing stored there, or storage unavailable.
   }
+  await Promise.all(
+    gens.map(([id, g]) => writeRaw(stockKey(id, CLEAR_GEN_BASE), g + 1))
+  );
 };

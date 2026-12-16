@@ -12,15 +12,29 @@ export const ShutterstockRoute = () => {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    loadDataset('shutterstock').then((stored) => {
-      setDataset(stored);
-      setLoaded(true);
-    });
+    let active = true;
+    loadDataset('shutterstock')
+      .then((stored) => {
+        if (!active) return;
+        setDataset(stored);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
     <div className={styles.dashboard}>
-      <SyncPanel stock="shutterstock" dataset={dataset} onSynced={setDataset} />
+      <SyncPanel
+        stock="shutterstock"
+        dataset={dataset}
+        initialLoading={!loaded}
+        onSynced={setDataset}
+      />
       {loaded && dataset && (
         <StatsView stock="shutterstock" dataset={dataset} />
       )}

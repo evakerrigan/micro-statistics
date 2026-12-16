@@ -1,4 +1,5 @@
 import { IstockFormatError, type IstockSession } from '@/lib/istock-client';
+import { SyncPausedError, throwIfAborted } from '@/lib/request-pacing';
 import type { MediaKind } from '@/types/stock';
 
 export type GettyPeriod = {
@@ -215,7 +216,9 @@ export const fetchAvailableContracts = async (
     `/Reports/AvailableContracts?statementPeriod=${encodeURIComponent(statementPeriod)}`
   );
   const raw = res?.Contracts;
-  if (!Array.isArray(raw)) return [];
+  if (!Array.isArray(raw)) {
+    throw new IstockFormatError('AvailableContracts missing Contracts array');
+  }
   const contracts: GettyContract[] = [];
   for (const c of raw) {
     const id = c.ContractId !== undefined ? String(c.ContractId).trim() : '';
@@ -229,6 +232,44 @@ export const fetchAvailableContracts = async (
     });
   }
   return contracts;
+};
+
+type RawSummaryResponse = {
+  Summary?: {
+    PaymentDates?: Array<{
+      PaymentCurrencies?: Array<{
+        Summaries?: Array<{
+          Totals?: {
+            MinimumNotMetCarriedForward?: number | string;
+          };
+        }>;
+      }>;
+    }>;
+  };
+};
+
+export const fetchStatementCarriedForward = async (
+  session: IstockSession,
+  statementPeriod: string,
+  contractId: string
+): Promise<number> => {
+  const qs = new URLSearchParams({
+    statementPeriod,
+    contract: contractId,
+  });
+  const res = await session.getAccountJson<RawSummaryResponse>(
+    `/Reports/GetSummary?${qs.toString()}`
+  );
+  let total = 0;
+  for (const pd of res?.Summary?.PaymentDates ?? []) {
+    for (const pc of pd.PaymentCurrencies ?? []) {
+      for (const s of pc.Summaries ?? []) {
+        const val = Number(s?.Totals?.MinimumNotMetCarriedForward ?? 0);
+        if (Number.isFinite(val) && val > 0) total += val;
+      }
+    }
+  }
+  return total;
 };
 
 export const exportStatementTsv = async (
@@ -251,19 +292,23 @@ export const exportStatementTsv = async (
 export const parseGettyTsv = (text: string): GettyTsvRow[] => {
   const trimmed = text.trim();
   if (!trimmed) return [];
-  // If HTML was returned (e.g. "no data" page), ignore or fail safely.
-  if (trimmed.startsWith('<')) return [];
+  if (trimmed.startsWith('<')) {
+    throw new IstockFormatError(
+      'statement export returned HTML instead of TSV'
+    );
+  }
 
   const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) return [];
+  if (lines.length === 0) return [];
 
   const headers = lines[0].split('\t').map((h) => h.trim());
   if (
-    !headers.includes('Gross Royalty in USD') &&
+    !headers.includes('Gross Royalty in USD') ||
     !headers.includes('Asset Number')
   ) {
-    return [];
+    throw new IstockFormatError('statement TSV missing required columns');
   }
+  if (lines.length < 2) return [];
 
   const colIndex = new Map<string, number>();
   headers.forEach((h, idx) => colIndex.set(h, idx));
@@ -285,7 +330,14 @@ export const parseGettyTsv = (text: string): GettyTsvRow[] => {
     const salesDate = parseGettyDate(get(cols, 'Sales Date')) ?? royaltyMonth;
     if (!salesDate) continue;
 
-    const grossRoyaltyUsd = Number(get(cols, 'Gross Royalty in USD')) || 0;
+    const rawRoyalty = get(cols, 'Gross Royalty in USD');
+    const parsedRoyalty = Number(rawRoyalty);
+    if (rawRoyalty === '' || !Number.isFinite(parsedRoyalty)) {
+      throw new IstockFormatError(
+        'statement TSV row missing numeric Gross Royalty in USD'
+      );
+    }
+    const grossRoyaltyUsd = parsedRoyalty;
     const statementGrossUsd =
       Number(get(cols, 'StatementSummary_Totals_Gross')) || 0;
 
@@ -329,7 +381,9 @@ export const fetchEspStatsMonths = async (
   const res = await session.getEspJson<string[]>(
     '/api/account/v1/statistics/months'
   );
-  if (!Array.isArray(res)) return [];
+  if (!Array.isArray(res)) {
+    throw new IstockFormatError('statistics/months did not return an array');
+  }
   return res.filter((m) => /^\d{4}-\d{2}$/.test(m));
 };
 
@@ -362,12 +416,15 @@ export const fetchEspDownloadsPage = async (
   const res = await session.getEspJson<RawDownloadsResponse>(
     `/api/account/v1/statistics/downloads_for_search?${qs.toString()}`
   );
+  if (!Array.isArray(res?.AssetDownloadSummaries)) {
+    throw new IstockFormatError(
+      'downloads_for_search missing AssetDownloadSummaries'
+    );
+  }
   return {
     totalAssets: Number(res?.TotalAssetCount ?? 0),
     totalDownloads: Number(res?.TotalDownloadCount ?? 0),
-    items: Array.isArray(res?.AssetDownloadSummaries)
-      ? res.AssetDownloadSummaries
-      : [],
+    items: res.AssetDownloadSummaries,
   };
 };
 
@@ -432,14 +489,23 @@ const decodeHtmlAttr = (raw: string) =>
 
 export const fetchGettyAdpMetadata = async (
   gettyUrl: string,
-  assetId: string
+  assetId: string,
+  signal?: AbortSignal
 ): Promise<{
   createdAt: string | null;
   thumbUrl: string;
   headline: string;
 } | null> => {
+  throwIfAborted(signal);
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const res = await fetch(gettyUrl, { credentials: 'omit' });
+    const res = await fetch(gettyUrl, {
+      credentials: 'omit',
+      signal: controller.signal,
+    });
     if (!res.ok) return null;
     const html = await res.text();
 
@@ -491,8 +557,13 @@ export const fetchGettyAdpMetadata = async (
 
     if (!thumbUrl && !createdAt && !headline) return null;
     return { createdAt, thumbUrl, headline };
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw new SyncPausedError();
+    void err;
     return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 };
 
@@ -522,8 +593,11 @@ export const fetchEspBatchesPage = async (
   const res = await session.getEspJson<RawBatchesResponse>(
     `/api/submission/v1/submission_batches?${qs.toString()}`
   );
+  if (!Array.isArray(res?.items)) {
+    throw new IstockFormatError('submission_batches missing items');
+  }
   return {
-    items: Array.isArray(res?.items) ? res.items : [],
+    items: res.items,
     totalItems: Number(res?.meta?.total_items ?? 0),
   };
 };
@@ -535,5 +609,8 @@ export const fetchEspBatchContributions = async (
   const res = await session.getEspJson<EspContribution[]>(
     `/api/submission/v1/submission_batches/${encodeURIComponent(batchId)}/contributions?with_asset_view_data=true&with_brief_notes=false`
   );
-  return Array.isArray(res) ? res : [];
+  if (!Array.isArray(res)) {
+    throw new IstockFormatError('batch contributions did not return an array');
+  }
+  return res;
 };

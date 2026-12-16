@@ -115,6 +115,7 @@ export const en = {
   'stats.shoots': 'Shoots',
   'stats.perSold': 'Avg. per sold file',
   'stats.perPortfolio': 'Per portfolio file',
+  'stats.unpaidBalance': 'Balance due',
   'stats.mismatch':
     '{stock} shows lifetime earnings of {total}, but {collected} was collected ({diff} difference). Try updating again.',
   'stats.unmatched':
@@ -417,6 +418,7 @@ export const ru: Messages = {
   'stats.shoots': 'Съёмок',
   'stats.perSold': 'Ср. доход с проданного файла',
   'stats.perPortfolio': 'КПД на 1 файл портфеля',
+  'stats.unpaidBalance': 'Остаток к выплате',
   'stats.mismatch':
     '{stock} показывает общий доход {total}, а собрано {collected} (разница {diff}). Попробуйте обновить данные ещё раз.',
   'stats.unmatched':

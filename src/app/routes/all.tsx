@@ -30,25 +30,41 @@ export const AllRoute = () => {
   const [state, setState] = useState<AllState | null>(null);
 
   useEffect(() => {
+    let active = true;
     const loadAll = async () => {
-      const datasets = await loadAllDatasets();
-      const manualEntries = await Promise.all(
-        STOCK_IDS.map(async (id) => [id, await loadManualShoots(id)] as const)
-      );
-      const mergeEntries = await Promise.all(
-        STOCK_IDS.map(async (id) => [id, await loadShootMerges(id)] as const)
-      );
-      const nameEntries = await Promise.all(
-        STOCK_IDS.map(async (id) => [id, await loadShootNames(id)] as const)
-      );
-      setState({
-        datasets,
-        manualByStock: Object.fromEntries(manualEntries),
-        mergesByStock: Object.fromEntries(mergeEntries),
-        namesByStock: Object.fromEntries(nameEntries),
-      });
+      try {
+        const datasets = await loadAllDatasets();
+        const manualEntries = await Promise.all(
+          STOCK_IDS.map(async (id) => [id, await loadManualShoots(id)] as const)
+        );
+        const mergeEntries = await Promise.all(
+          STOCK_IDS.map(async (id) => [id, await loadShootMerges(id)] as const)
+        );
+        const nameEntries = await Promise.all(
+          STOCK_IDS.map(async (id) => [id, await loadShootNames(id)] as const)
+        );
+        if (!active) return;
+        setState({
+          datasets,
+          manualByStock: Object.fromEntries(manualEntries),
+          mergesByStock: Object.fromEntries(mergeEntries),
+          namesByStock: Object.fromEntries(nameEntries),
+        });
+      } catch {
+        if (active) {
+          setState({
+            datasets: {},
+            manualByStock: {},
+            mergesByStock: {},
+            namesByStock: {},
+          });
+        }
+      }
     };
-    loadAll();
+    void loadAll();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const hasAny = state ? Object.keys(state.datasets).length > 0 : false;

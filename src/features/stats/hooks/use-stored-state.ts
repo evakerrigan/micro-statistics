@@ -14,11 +14,20 @@ export const useStoredState = <T>(
   const current = useRef<T>(initial);
 
   useEffect(() => {
-    load().then((stored) => {
-      current.current = stored;
-      setValue(stored);
-      setReady(true);
-    });
+    let active = true;
+    load()
+      .then((stored) => {
+        if (!active) return;
+        current.current = stored;
+        setValue(stored);
+        setReady(true);
+      })
+      .catch(() => {
+        if (active) setReady(true);
+      });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   const update = useCallback(

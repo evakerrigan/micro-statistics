@@ -15,6 +15,14 @@ import {
   throwIfAborted,
   WAF_BACKOFF_MS,
 } from './request-pacing';
+import {
+  isLikelyWaf403,
+  openOrReuseOriginTab,
+  raceWithSignal,
+  REQUEST_TIMEOUT_MS,
+  RequestTimeoutError,
+  safeRemoveTab,
+} from './tab-session';
 import { logSyncEvent, safeUrlPath } from './sync-log';
 
 export const SHUTTERSTOCK_ORIGIN = 'https://submit.shutterstock.com';
@@ -51,19 +59,9 @@ export class ShutterstockFormatError extends Error {
 export const isExtensionContext = (): boolean =>
   typeof chrome !== 'undefined' && !!chrome.scripting;
 
-const waitForTabLoad = (tabId: number) =>
-  new Promise<void>((resolve) => {
-    const listener = (id: number, info: chrome.tabs.OnUpdatedInfo) => {
-      if (id === tabId && info.status === 'complete') {
-        chrome.tabs.onUpdated.removeListener(listener);
-        resolve();
-      }
-    };
-    chrome.tabs.onUpdated.addListener(listener);
-  });
-
 export type ShutterstockSession = {
   getJson: <T>(path: string) => Promise<T>;
+  getUnpaidEarnings: () => Promise<number | null>;
   close: () => Promise<void>;
 };
 
@@ -80,43 +78,24 @@ export const openShutterstockSession = async (
 ): Promise<ShutterstockSession> => {
   const { signal, onRateLimitWait } = options;
   throwIfAborted(signal);
-  const existing = await chrome.tabs.query({
-    url: `${SHUTTERSTOCK_ORIGIN}/*`,
-  });
-  const usable = existing.find(
-    (t) =>
-      t.status === 'complete' &&
-      t.id !== undefined &&
-      t.url &&
-      !isLoginUrl(t.url)
-  );
-  let tabId = usable?.id;
-  let createdTab = false;
-
-  if (tabId === undefined) {
-    const tab = await chrome.tabs.create({
-      url: `${SHUTTERSTOCK_ORIGIN}${SHUTTERSTOCK_TAB_PATH}`,
-      active: false,
-    });
-    tabId = tab.id!;
-    createdTab = true;
-    await waitForTabLoad(tabId);
-    const loaded = await chrome.tabs.get(tabId);
-    if (
-      !loaded.url?.startsWith(`${SHUTTERSTOCK_ORIGIN}/`) ||
-      isLoginUrl(loaded.url)
-    ) {
-      logSyncEvent(
-        `auth redirect -> ${safeUrlPath(loaded.url)}`,
-        'shutterstock',
-        'connect'
-      );
-      await chrome.tabs.remove(tabId);
-      throw new ShutterstockAuthError();
+  const handle = await openOrReuseOriginTab(
+    SHUTTERSTOCK_ORIGIN,
+    SHUTTERSTOCK_TAB_PATH,
+    isLoginUrl,
+    {
+      signal,
+      onAuthRedirect: (url) => {
+        logSyncEvent(
+          `auth redirect -> ${safeUrlPath(url)}`,
+          'shutterstock',
+          'connect'
+        );
+        return new ShutterstockAuthError();
+      },
     }
-  }
-
-  const targetTabId = tabId;
+  );
+  const targetTabId = handle.tabId;
+  const createdTab = handle.created;
   // Serialize execution slightly via a tail-promise lock? Actually callers can
   // run with small concurrency; we track backoff globally per session.
   let cooldownUntil = 0;
@@ -129,38 +108,66 @@ export const openShutterstockSession = async (
     }
     throwIfAborted(signal);
 
-    const [injection] = await chrome.scripting.executeScript({
-      target: { tabId: targetTabId },
-      world: 'MAIN',
-      args: [path],
-      // Runs inside the submit.shutterstock.com page: must be self-contained.
-      func: async (url: string) => {
-        const res = await fetch(url, {
-          credentials: 'same-origin',
-          headers: { Accept: 'application/json' },
-        });
-        return {
-          status: res.status,
-          url: res.url,
-          retryAfter: res.headers.get('retry-after'),
-          text: await res.text(),
-        };
-      },
-    });
+    const [injection] = await raceWithSignal(
+      chrome.scripting.executeScript({
+        target: { tabId: targetTabId },
+        world: 'MAIN',
+        args: [path, REQUEST_TIMEOUT_MS],
+        // Runs inside the submit.shutterstock.com page: must be self-contained.
+        func: async (url: string, timeoutMs: number) => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), timeoutMs);
+          try {
+            const res = await fetch(url, {
+              credentials: 'same-origin',
+              headers: { Accept: 'application/json' },
+              signal: controller.signal,
+            });
+            return {
+              status: res.status,
+              url: res.url,
+              retryAfter: res.headers.get('retry-after'),
+              text: await res.text(),
+            };
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+      }),
+      signal,
+      REQUEST_TIMEOUT_MS + 5000
+    );
     return injection?.result;
   };
 
   const getJson = async <T>(path: string): Promise<T> => {
     let wafAttempts = 0;
     for (let attempt = 0; ; attempt++) {
-      const result = await executeFetch(path);
+      let result: Awaited<ReturnType<typeof executeFetch>>;
+      try {
+        result = await executeFetch(path);
+      } catch (err) {
+        if (err instanceof RequestTimeoutError && attempt < MAX_RETRIES) {
+          const waitMs = 1500 * 2 ** attempt;
+          logSyncEvent(
+            `Timeout retry ${attempt + 1}/${MAX_RETRIES} on ${path.split('?')[0]}`,
+            'shutterstock'
+          );
+          await sleepWithSignal(waitMs, signal);
+          continue;
+        }
+        throw err;
+      }
       if (!result || result.status === 401) {
         throw new ShutterstockAuthError();
       }
       if (isLoginUrl(result.url)) throw new ShutterstockAuthError();
 
       if (result.status === 403) {
-        if (wafAttempts < MAX_WAF_RETRIES) {
+        if (
+          wafAttempts < MAX_WAF_RETRIES &&
+          isLikelyWaf403(result.text, result.retryAfter)
+        ) {
           wafAttempts += 1;
           const waitMs = WAF_BACKOFF_MS;
           logSyncEvent(
@@ -214,9 +221,68 @@ export const openShutterstockSession = async (
     }
   };
 
-  const close = async () => {
-    if (createdTab) await chrome.tabs.remove(targetTabId);
+  const getUnpaidEarnings = async (): Promise<number | null> => {
+    try {
+      throwIfAborted(signal);
+      const [injection] = await raceWithSignal(
+        chrome.scripting.executeScript({
+          target: { tabId: targetTabId },
+          world: 'MAIN',
+          func: () => {
+            const parseMoneyText = (raw: string): number | null => {
+              const cleaned = raw.replace(/\u00a0/g, ' ').trim();
+              const m = /(\d[\d\s.,]*)/.exec(cleaned);
+              if (!m) return null;
+              let num = m[1].replace(/\s+/g, '');
+              if (/,\d{2}$/.test(num)) {
+                num = num.replace(/\./g, '').replace(',', '.');
+              } else {
+                num = num.replace(/,/g, '');
+              }
+              const parsed = Number(num);
+              return Number.isFinite(parsed) ? parsed : null;
+            };
+
+            const labels = /невыплаченные начисления|unpaid earnings/i;
+            const candidates = Array.from(
+              document.querySelectorAll('a, div, span, p')
+            );
+            for (const el of candidates) {
+              if (el.children.length > 2) continue;
+              const txt = el.textContent?.trim() ?? '';
+              if (!labels.test(txt) || txt.length > 120) continue;
+              const match = labels.exec(txt);
+              if (match) {
+                const after = txt.slice(match.index + match[0].length);
+                const direct = parseMoneyText(after);
+                if (direct !== null) return direct;
+              }
+              const parentText = el.parentElement?.textContent ?? '';
+              const pMatch = labels.exec(parentText);
+              if (pMatch) {
+                const afterParent = parentText.slice(
+                  pMatch.index + pMatch[0].length
+                );
+                const val = parseMoneyText(afterParent);
+                if (val !== null) return val;
+              }
+            }
+            return null;
+          },
+        }),
+        signal,
+        10_000
+      );
+      return injection?.result ?? null;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'SyncPausedError') throw err;
+      return null;
+    }
   };
 
-  return { getJson, close };
+  const close = async () => {
+    if (createdTab) await safeRemoveTab(targetTabId);
+  };
+
+  return { getJson, getUnpaidEarnings, close };
 };

@@ -19,7 +19,17 @@ import {
   ShutterstockFormatError,
   ShutterstockHttpError,
 } from '@/lib/shutterstock-client';
-import { loadPartialSync, saveDataset } from '@/lib/storage';
+import {
+  acquireSyncLock,
+  clearGenerationKey,
+  clearPartialSync,
+  getClearGeneration,
+  isUsablePartialSync,
+  loadPartialSync,
+  refreshSyncLock,
+  releaseSyncLock,
+  saveDataset,
+} from '@/lib/storage';
 import { formatErrorReport, logSyncEvent } from '@/lib/sync-log';
 import type { Dataset } from '@/types/stock';
 import { formatDate, formatTime } from '@/utils/format';
@@ -34,6 +44,7 @@ type SyncPanelProps = {
   stock?: SyncableStock;
   /** Data from the previous update, if any. */
   dataset: Dataset | null;
+  initialLoading?: boolean;
   onSynced: (dataset: Dataset) => void;
 };
 
@@ -112,6 +123,7 @@ const formatDurationMs = (ms: number): string => {
 export const SyncPanel = ({
   stock = 'shutterstock',
   dataset,
+  initialLoading = false,
   onSynced,
 }: SyncPanelProps) => {
   const { t } = useI18n();
@@ -128,15 +140,35 @@ export const SyncPanel = ({
 
   useEffect(() => {
     let active = true;
-    loadPartialSync(stock).then((p) => {
-      if (active) setHasPartial(Boolean(p));
-    });
+    loadPartialSync(stock)
+      .then((p) => {
+        if (active) setHasPartial(isUsablePartialSync(p));
+      })
+      .catch(() => {
+        if (active) setHasPartial(false);
+      });
     return () => {
       active = false;
     };
   }, [stock]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  useEffect(() => {
+    if (typeof chrome === 'undefined' || !chrome.storage?.onChanged) return;
+    const key = clearGenerationKey(stock);
+    const onChanged = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: string
+    ) => {
+      if (area === 'local' && changes[key]) {
+        abortRef.current?.abort();
+        setHasPartial(false);
+      }
+    };
+    chrome.storage.onChanged.addListener(onChanged);
+    return () => chrome.storage.onChanged.removeListener(onChanged);
+  }, [stock]);
 
   const handleSync = async () => {
     setError(null);
@@ -147,6 +179,16 @@ export const SyncPanel = ({
     let lastStep = null as SyncProgress | null;
     logSyncEvent(hasPartial ? 'resume sync' : 'start sync', stock);
 
+    const ownerId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const locked = await acquireSyncLock(stock, ownerId);
+    if (!locked) {
+      setError(
+        new Error('Another dashboard tab is already syncing this stock.')
+      );
+      return;
+    }
+
+    const startClearGen = await getClearGeneration(stock);
     const controller = new AbortController();
     abortRef.current = controller;
     const onProgressUpdate = (nextProgress: SyncProgress) => {
@@ -159,6 +201,7 @@ export const SyncPanel = ({
       }
       lastStep = nextProgress;
       setProgress(nextProgress);
+      void refreshSyncLock(stock, ownerId);
     };
     const sessionOptions = {
       signal: controller.signal,
@@ -171,7 +214,13 @@ export const SyncPanel = ({
           : stock === 'istock'
             ? await collectIstockDataset(onProgressUpdate, sessionOptions)
             : await collectDataset(onProgressUpdate, dataset, sessionOptions);
+      if ((await getClearGeneration(stock)) !== startClearGen) {
+        logSyncEvent('sync discarded because data was cleared', stock);
+        setHasPartial(false);
+        return;
+      }
       await saveDataset(next, stock);
+      await clearPartialSync(stock);
       logSyncEvent(
         `sync complete: portfolio=${next.portfolio.length}, products=${next.products.length}`,
         stock
@@ -182,16 +231,18 @@ export const SyncPanel = ({
       if (e instanceof SyncPausedError) {
         logSyncEvent('sync paused by user', stock, lastStep?.step);
         setPaused(true);
-        setHasPartial(true);
+        const p = await loadPartialSync(stock).catch(() => null);
+        setHasPartial(isUsablePartialSync(p));
       } else {
         const errMsg = e instanceof Error ? e.message : String(e);
         logSyncEvent(`sync failed: ${errMsg}`, stock, lastStep?.step);
         setFailedStep(lastStep);
         setError(e);
-        const p = await loadPartialSync(stock);
-        setHasPartial(Boolean(p));
+        const p = await loadPartialSync(stock).catch(() => null);
+        setHasPartial(isUsablePartialSync(p));
       }
     } finally {
+      await releaseSyncLock(stock, ownerId).catch(() => {});
       abortRef.current = null;
       setRateLimitWaitMs(null);
       setProgress(null);
@@ -254,14 +305,17 @@ export const SyncPanel = ({
       <div className={styles.syncPanel__row}>
         <div className={styles.syncPanel__heading}>
           <h2 className={styles.syncPanel__title}>{t(titleKey)}</h2>
-          {!syncedAt && (
+          {!initialLoading && !syncedAt && (
             <p className={styles.syncPanel__meta}>{t('sync.noData')}</p>
           )}
         </div>
         <div className={styles.syncPanel__controls}>
           <div className={styles.syncPanel__actions}>
-            <Button onClick={handleSync} disabled={!!progress || !canSync}>
-              {progress
+            <Button
+              onClick={handleSync}
+              disabled={initialLoading || !!progress || !canSync}
+            >
+              {initialLoading || progress
                 ? t('sync.loading')
                 : hasPartial
                   ? t('sync.resume')

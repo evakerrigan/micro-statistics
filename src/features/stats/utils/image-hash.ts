@@ -256,14 +256,22 @@ export type FingerprintProgress = {
 export const computeMissingFingerprints = async (
   items: { uid: string; thumbUrl: string }[],
   existing: Record<string, ImageFingerprint>,
-  onProgress?: (progress: FingerprintProgress) => void
-): Promise<{ hashes: Record<string, ImageFingerprint>; failed: number }> => {
+  onProgress?: (progress: FingerprintProgress) => void,
+  signal?: AbortSignal
+): Promise<{
+  hashes: Record<string, ImageFingerprint>;
+  added: Record<string, ImageFingerprint>;
+  failed: number;
+}> => {
   const todo = items.filter(
     (item) => item.thumbUrl && existing[item.uid]?.ver !== HASH_VERSION
   );
-  if (!todo.length) return { hashes: existing, failed: 0 };
+  if (!todo.length || signal?.aborted) {
+    return { hashes: existing, added: {}, failed: 0 };
+  }
 
   const next = { ...existing };
+  let added: Record<string, ImageFingerprint> = {};
   let cursor = 0;
   let done = 0;
   let failed = 0;
@@ -276,27 +284,32 @@ export const computeMissingFingerprints = async (
       canvas.width = SAMPLE_SIZE;
       canvas.height = SAMPLE_SIZE;
       for (;;) {
+        if (signal?.aborted) return;
         const index = cursor++;
         if (index >= todo.length) return;
         const item = todo[index];
         const fp = await computeImageFingerprint(item.thumbUrl, canvas);
+        if (signal?.aborted) return;
         if (fp) {
           next[item.uid] = fp;
+          added[item.uid] = fp;
         } else {
           failed += 1;
         }
         done += 1;
         const isCheckpoint =
           done % BATCH_SAVE_EVERY === 0 || done === todo.length;
+        const delta = isCheckpoint ? { ...added } : undefined;
+        if (isCheckpoint) added = {};
         onProgress?.({
           done,
           total: todo.length,
           failed,
-          snapshot: isCheckpoint ? { ...next } : undefined,
+          snapshot: delta,
         });
       }
     }
   );
   await Promise.all(workers);
-  return { hashes: { ...next }, failed };
+  return { hashes: { ...next }, added, failed };
 };

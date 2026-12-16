@@ -15,6 +15,14 @@ import {
   throwIfAborted,
   WAF_BACKOFF_MS,
 } from './request-pacing';
+import {
+  isLikelyWaf403,
+  openOrReuseOriginTab,
+  raceWithSignal,
+  REQUEST_TIMEOUT_MS,
+  RequestTimeoutError,
+  safeRemoveTab,
+} from './tab-session';
 import { logSyncEvent, safeUrlPath } from './sync-log';
 
 export const GETTY_ACCOUNT_ORIGIN = 'https://accountmanagement.gettyimages.com';
@@ -56,62 +64,28 @@ export class IstockFormatError extends Error {
   }
 }
 
-const waitForTabLoad = (tabId: number) =>
-  new Promise<void>((resolve) => {
-    const listener = (id: number, info: chrome.tabs.OnUpdatedInfo) => {
-      if (id === tabId && info.status === 'complete') {
-        chrome.tabs.onUpdated.removeListener(listener);
-        resolve();
-      }
-    };
-    chrome.tabs.onUpdated.addListener(listener);
-  });
-
 const isLoginUrl = (url: string) =>
   /login\.gettyimages\.com|signin|sign-in|\/login\b|\/auth\b|\/Account\/LogOn/i.test(
     url
   );
 
-type TabHandle = {
-  tabId: number;
-  created: boolean;
-};
-
-const openOrReuseTab = async (
+const openIstockTab = (
   origin: string,
   path: string,
-  source: IstockAuthSource
-): Promise<TabHandle> => {
-  const existing = await chrome.tabs.query({ url: `${origin}/*` });
-  const usable = existing.find(
-    (t) =>
-      t.status === 'complete' &&
-      t.id !== undefined &&
-      t.url &&
-      !isLoginUrl(t.url)
-  );
-  if (usable?.id !== undefined) {
-    return { tabId: usable.id, created: false };
-  }
-
-  const tab = await chrome.tabs.create({
-    url: `${origin}${path}`,
-    active: false,
+  source: IstockAuthSource,
+  signal?: AbortSignal
+) =>
+  openOrReuseOriginTab(origin, path, isLoginUrl, {
+    signal,
+    onAuthRedirect: (url) => {
+      logSyncEvent(
+        `auth redirect (${source}) -> ${safeUrlPath(url)}`,
+        'istock',
+        'connect'
+      );
+      return new IstockAuthError(source);
+    },
   });
-  const tabId = tab.id!;
-  await waitForTabLoad(tabId);
-  const loaded = await chrome.tabs.get(tabId);
-  if (!loaded.url?.startsWith(`${origin}/`) || isLoginUrl(loaded.url)) {
-    logSyncEvent(
-      `auth redirect (${source}) -> ${safeUrlPath(loaded.url)}`,
-      'istock',
-      'connect'
-    );
-    await chrome.tabs.remove(tabId);
-    throw new IstockAuthError(source);
-  }
-  return { tabId, created: true };
-};
 
 export type IstockSession = {
   getAccountJson: <T>(path: string) => Promise<T>;
@@ -128,16 +102,17 @@ export const openIstockSession = async (
 ): Promise<IstockSession> => {
   const { signal, onRateLimitWait } = options;
   throwIfAborted(signal);
-  const accountTab = await openOrReuseTab(
+  const accountTab = await openIstockTab(
     GETTY_ACCOUNT_ORIGIN,
     GETTY_ACCOUNT_TAB_PATH,
-    'accountmanagement'
+    'accountmanagement',
+    signal
   );
-  let espTab: TabHandle;
+  let espTab: Awaited<ReturnType<typeof openIstockTab>>;
   try {
-    espTab = await openOrReuseTab(ESP_ORIGIN, ESP_TAB_PATH, 'esp');
+    espTab = await openIstockTab(ESP_ORIGIN, ESP_TAB_PATH, 'esp', signal);
   } catch (err) {
-    if (accountTab.created) await chrome.tabs.remove(accountTab.tabId);
+    if (accountTab.created) await safeRemoveTab(accountTab.tabId);
     throw err;
   }
 
@@ -151,27 +126,38 @@ export const openIstockSession = async (
     }
     throwIfAborted(signal);
 
-    const [injection] = await chrome.scripting.executeScript({
-      target: { tabId },
-      world: 'MAIN',
-      args: [path, accept],
-      // Self-contained inside the target origin tab.
-      func: async (url: string, acceptHeader: string) => {
-        const res = await fetch(url, {
-          credentials: 'same-origin',
-          headers: {
-            accept: acceptHeader,
-            'x-requested-with': 'XMLHttpRequest',
-          },
-        });
-        return {
-          status: res.status,
-          url: res.url,
-          retryAfter: res.headers.get('retry-after'),
-          text: await res.text(),
-        };
-      },
-    });
+    const [injection] = await raceWithSignal(
+      chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        args: [path, accept, REQUEST_TIMEOUT_MS],
+        // Self-contained inside the target origin tab.
+        func: async (url: string, acceptHeader: string, timeoutMs: number) => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), timeoutMs);
+          try {
+            const res = await fetch(url, {
+              credentials: 'same-origin',
+              headers: {
+                accept: acceptHeader,
+                'x-requested-with': 'XMLHttpRequest',
+              },
+              signal: controller.signal,
+            });
+            return {
+              status: res.status,
+              url: res.url,
+              retryAfter: res.headers.get('retry-after'),
+              text: await res.text(),
+            };
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+      }),
+      signal,
+      REQUEST_TIMEOUT_MS + 5000
+    );
     return injection?.result;
   };
 
@@ -186,41 +172,62 @@ export const openIstockSession = async (
     }
     throwIfAborted(signal);
 
-    const [injection] = await chrome.scripting.executeScript({
-      target: { tabId: accountTab.tabId },
-      world: 'MAIN',
-      args: [path, form],
-      // Self-contained inside accountmanagement.gettyimages.com.
-      func: async (url: string, fields: Record<string, string>) => {
-        const tokenInput = document.querySelector(
-          'input[name="__RequestVerificationToken"]'
-        );
-        const token = tokenInput?.getAttribute('value') ?? '';
-        const params = new URLSearchParams(fields);
-        if (token && !params.has('__RequestVerificationToken')) {
-          params.set('__RequestVerificationToken', token);
-        }
-        const res = await fetch(url, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
-          },
-          body: params.toString(),
-        });
-        return {
-          status: res.status,
-          url: res.url,
-          retryAfter: res.headers.get('retry-after'),
-          text: await res.text(),
-        };
-      },
-    });
+    const [injection] = await raceWithSignal(
+      chrome.scripting.executeScript({
+        target: { tabId: accountTab.tabId },
+        world: 'MAIN',
+        args: [path, form, REQUEST_TIMEOUT_MS],
+        // Self-contained inside accountmanagement.gettyimages.com.
+        func: async (
+          url: string,
+          fields: Record<string, string>,
+          timeoutMs: number
+        ) => {
+          const tokenInput = document.querySelector(
+            'input[name="__RequestVerificationToken"]'
+          );
+          const token = tokenInput?.getAttribute('value') ?? '';
+          const params = new URLSearchParams(fields);
+          if (token && !params.has('__RequestVerificationToken')) {
+            params.set('__RequestVerificationToken', token);
+          }
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), timeoutMs);
+          try {
+            const res = await fetch(url, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: {
+                'content-type':
+                  'application/x-www-form-urlencoded; charset=UTF-8',
+              },
+              body: params.toString(),
+              signal: controller.signal,
+            });
+            return {
+              status: res.status,
+              url: res.url,
+              retryAfter: res.headers.get('retry-after'),
+              text: await res.text(),
+            };
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+      }),
+      signal,
+      REQUEST_TIMEOUT_MS + 5000
+    );
     return injection?.result;
   };
 
-  const isWafBlock = (status: number, text: string) =>
-    status === 403 || /request could not be satisfied/i.test(text);
+  const isWafBlock = (
+    status: number,
+    text: string,
+    retryAfter: string | null
+  ) =>
+    (status === 403 && isLikelyWaf403(text, retryAfter)) ||
+    /request could not be satisfied/i.test(text);
 
   const runWithRetry = async (
     source: IstockAuthSource,
@@ -232,13 +239,27 @@ export const openIstockSession = async (
   ): Promise<string> => {
     let wafAttempts = 0;
     for (let attempt = 0; ; attempt++) {
-      const result = await exec();
+      let result: Awaited<ReturnType<typeof exec>>;
+      try {
+        result = await exec();
+      } catch (err) {
+        if (err instanceof RequestTimeoutError && attempt < MAX_RETRIES) {
+          const waitMs = 1500 * 2 ** attempt;
+          logSyncEvent(
+            `Timeout retry ${attempt + 1}/${MAX_RETRIES} on ${path.split('?')[0]}`,
+            'istock'
+          );
+          await sleepWithSignal(waitMs, signal);
+          continue;
+        }
+        throw err;
+      }
       if (!result || result.status === 401) {
         throw new IstockAuthError(source);
       }
       if (isLoginUrl(result.url)) throw new IstockAuthError(source);
 
-      if (isWafBlock(result.status, result.text)) {
+      if (isWafBlock(result.status, result.text, result.retryAfter)) {
         if (wafAttempts < MAX_WAF_RETRIES) {
           wafAttempts += 1;
           const waitMs = WAF_BACKOFF_MS;
@@ -322,10 +343,15 @@ export const openIstockSession = async (
 
   const close = async () => {
     const tasks: Promise<void>[] = [];
-    if (accountTab.created) tasks.push(chrome.tabs.remove(accountTab.tabId));
-    if (espTab.created) tasks.push(chrome.tabs.remove(espTab.tabId));
+    if (accountTab.created) tasks.push(safeRemoveTab(accountTab.tabId));
+    if (espTab.created) tasks.push(safeRemoveTab(espTab.tabId));
     await Promise.all(tasks);
   };
 
-  return { getAccountJson, postAccountFormText, getEspJson, close };
+  return {
+    getAccountJson,
+    postAccountFormText,
+    getEspJson,
+    close,
+  };
 };

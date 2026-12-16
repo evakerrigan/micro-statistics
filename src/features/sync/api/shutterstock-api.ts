@@ -2,6 +2,7 @@ import { stockAssetUrl } from '@/lib/asset-url';
 import {
   ShutterstockAuthError,
   ShutterstockFormatError,
+  ShutterstockHttpError,
   type ShutterstockSession,
 } from '@/lib/shutterstock-client';
 import type { MediaKind, PortfolioItem } from '@/types/stock';
@@ -99,12 +100,32 @@ export const fetchCurrentUser = async (
 type EarningsSummaryResponse = {
   earnings?: { total?: number | string; count?: number };
   referrals?: { total?: number | string; count?: number };
+  unpaid?: { total?: number | string; amount?: number | string };
+  unpaidEarnings?:
+    | number
+    | string
+    | { total?: number | string; amount?: number | string };
+  balance?:
+    | number
+    | string
+    | { total?: number | string; amount?: number | string };
+  payout?: { balance?: number | string; unpaid?: number | string };
 };
 
 export type EarningsSummary = {
   total: number;
   count: number;
   referralTotal: number;
+  unpaidBalance: number | null;
+};
+
+const pickFiniteNumber = (...candidates: unknown[]): number | null => {
+  for (const c of candidates) {
+    if (c === undefined || c === null || c === '') continue;
+    const n = Number(c);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
 };
 
 export const fetchEarningsSummary = async (
@@ -118,10 +139,31 @@ export const fetchEarningsSummary = async (
   if (!Number.isFinite(total) || !Number.isFinite(count)) {
     throw new ShutterstockFormatError('earnings summary missing total/count');
   }
+  const unpaidObj =
+    typeof data?.unpaidEarnings === 'object' && data.unpaidEarnings !== null
+      ? data.unpaidEarnings
+      : undefined;
+  const balanceObj =
+    typeof data?.balance === 'object' && data.balance !== null
+      ? data.balance
+      : undefined;
+  const unpaidBalance = pickFiniteNumber(
+    data?.unpaid?.total,
+    data?.unpaid?.amount,
+    unpaidObj?.total,
+    unpaidObj?.amount,
+    typeof data?.unpaidEarnings !== 'object' ? data?.unpaidEarnings : undefined,
+    balanceObj?.total,
+    balanceObj?.amount,
+    typeof data?.balance !== 'object' ? data?.balance : undefined,
+    data?.payout?.balance,
+    data?.payout?.unpaid
+  );
   return {
     total,
     count,
     referralTotal: Number(data?.referrals?.total ?? 0) || 0,
+    unpaidBalance,
   };
 };
 
@@ -141,9 +183,22 @@ export const fetchMediaSummary = async (
   const data = await session.getJson<MediaSummaryResponse>(
     '/api/next/summary/media'
   );
+  if (!data || typeof data !== 'object') {
+    throw new ShutterstockFormatError('media summary returned invalid payload');
+  }
+  const parseCount = (raw: unknown): number => {
+    if (raw === undefined || raw === null) return 0;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) {
+      throw new ShutterstockFormatError(
+        'media summary has invalid photo/video count'
+      );
+    }
+    return n;
+  };
   return {
-    photoCount: Number(data?.photo?.marketplace ?? 0) || 0,
-    videoCount: Number(data?.video?.marketplace ?? 0) || 0,
+    photoCount: parseCount(data.photo?.marketplace),
+    videoCount: parseCount(data.video?.marketplace),
   };
 };
 
@@ -201,7 +256,7 @@ export const fetchEarningsGraph = async (
 ): Promise<GraphMonth[]> => {
   const targetMonths = createTime
     ? Math.max(120, monthsDiff(createTime, now))
-    : 120;
+    : monthsDiff('2003-01-01', now);
   const fetchWindow = async (
     year: number,
     month: number,
@@ -227,8 +282,19 @@ export const fetchEarningsGraph = async (
       now.getMonth() + 1,
       targetMonths
     );
-    rawMonths = data.months ?? [];
-  } catch {
+    if (!Array.isArray(data?.months)) {
+      throw new ShutterstockFormatError('earnings graph missing months');
+    }
+    rawMonths = data.months;
+  } catch (err) {
+    if (
+      err instanceof ShutterstockAuthError ||
+      err instanceof ShutterstockFormatError ||
+      (err instanceof ShutterstockHttpError && err.status === 403) ||
+      (err instanceof Error && err.name === 'SyncPausedError')
+    ) {
+      throw err;
+    }
     // Fallback for very old accounts if the backend ever caps `months_ago`:
     // walk backwards in 120-month chunks.
     const cursor = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -240,7 +306,10 @@ export const fetchEarningsGraph = async (
         cursor.getMonth() + 1,
         120
       );
-      const chunk = data.months ?? [];
+      if (!Array.isArray(data?.months)) {
+        throw new ShutterstockFormatError('earnings graph missing months');
+      }
+      const chunk = data.months;
       if (!chunk.length) break;
       for (const m of chunk) {
         if (m.date) seen.set(m.date.slice(0, 7), m);

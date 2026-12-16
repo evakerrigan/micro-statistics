@@ -4,12 +4,9 @@ import {
   ADOBE_REQUEST_DELAY,
   avgDelayMs,
   type SessionOptions,
+  SyncPausedError,
 } from '@/lib/request-pacing';
-import {
-  clearPartialSync,
-  loadPartialSync,
-  savePartialSync,
-} from '@/lib/storage';
+import { loadPartialSync, savePartialSync } from '@/lib/storage';
 import type {
   Dataset,
   PortfolioItem,
@@ -34,7 +31,7 @@ import type { SyncProgress } from './collect';
 
 type OnProgress = (progress: SyncProgress) => void;
 
-const MAX_PORTFOLIO_PAGES = 500;
+const MAX_PORTFOLIO_PAGES = 5000;
 const CHECKPOINT_EVERY = 10;
 const PARTIAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const ADOBE_AVG_REQ_MS = avgDelayMs(ADOBE_REQUEST_DELAY) + 350;
@@ -42,8 +39,12 @@ const ADOBE_AVG_REQ_MS = avgDelayMs(ADOBE_REQUEST_DELAY) + 350;
 type AdobePartialSync = {
   updatedAt: number;
   portfolioPagesDone: number;
+  portfolioHeadIds?: string[];
   portfolioItems: AdobePortfolioItem[];
   portfolioComplete?: boolean;
+  salesPagesDone?: number;
+  salesRows?: AdobeSaleRow[];
+  salesComplete?: boolean;
 };
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -92,16 +93,12 @@ export const collectAdobeDataset = async (
     avgRequestMs: ADOBE_AVG_REQ_MS,
   });
   const session = await openAdobeSession(sessionOptions);
-  const storedPartial = await loadPartialSync<AdobePartialSync>('adobe');
-  const partial: AdobePartialSync =
-    storedPartial && Date.now() - storedPartial.updatedAt < PARTIAL_TTL_MS
-      ? storedPartial
-      : {
-          updatedAt: Date.now(),
-          portfolioPagesDone: 0,
-          portfolioItems: [],
-        };
   let partialDirty = false;
+  let partial: AdobePartialSync = {
+    updatedAt: Date.now(),
+    portfolioPagesDone: 0,
+    portfolioItems: [],
+  };
   const persistPartial = async () => {
     partial.updatedAt = Date.now();
     await savePartialSync('adobe', partial);
@@ -109,6 +106,13 @@ export const collectAdobeDataset = async (
   };
 
   try {
+    const storedPartial = await loadPartialSync<AdobePartialSync>('adobe');
+    if (
+      storedPartial &&
+      Date.now() - storedPartial.updatedAt < PARTIAL_TTL_MS
+    ) {
+      partial = storedPartial;
+    }
     const now = new Date();
     const today = isoToday(now);
     const overview = await fetchAdobeOverview(session);
@@ -130,7 +134,26 @@ export const collectAdobeDataset = async (
       partial.portfolioItems.map((item) => [item.id, item])
     );
     if (!partial.portfolioComplete) {
-      const startPage = Math.max(1, partial.portfolioPagesDone + 1);
+      let startPage = Math.max(1, partial.portfolioPagesDone + 1);
+      if (partial.portfolioPagesDone > 0) {
+        const page1 = await fetchAdobePortfolioPage(session, 1);
+        const newHeadIds = page1.items.slice(0, 5).map((item) => item.id);
+        const oldHeadIds = partial.portfolioHeadIds ?? [];
+        const drifted =
+          newHeadIds.length !== oldHeadIds.length ||
+          newHeadIds.some((id, idx) => id !== oldHeadIds[idx]);
+        for (const item of page1.items) byId.set(item.id, item);
+        partial.portfolioHeadIds = newHeadIds;
+        if (drifted) {
+          startPage = page1.rawCount < ADOBE_PORTFOLIO_PAGE_SIZE ? 2 : 2;
+          partial.portfolioPagesDone = 1;
+          partial.portfolioItems = [...byId.values()];
+          partialDirty = true;
+          if (page1.rawCount < ADOBE_PORTFOLIO_PAGE_SIZE) {
+            startPage = MAX_PORTFOLIO_PAGES + 1;
+          }
+        }
+      }
       onProgress({
         step: 'portfolio',
         done: partial.portfolioPagesDone,
@@ -139,6 +162,11 @@ export const collectAdobeDataset = async (
       });
       for (let page = startPage; page <= MAX_PORTFOLIO_PAGES; page++) {
         const res = await fetchAdobePortfolioPage(session, page);
+        if (page === 1) {
+          partial.portfolioHeadIds = res.items
+            .slice(0, 5)
+            .map((item) => item.id);
+        }
         const before = byId.size;
         for (const item of res.items) byId.set(item.id, item);
         partial.portfolioPagesDone = page;
@@ -179,25 +207,41 @@ export const collectAdobeDataset = async (
     // 2. Per-asset sales history (single query — Adobe clamps start_date to
     //    the last 3 years and ignores end_date, so multi-window queries would
     //    return duplicate rows).
-    onProgress({
-      step: 'sales',
-      done: 0,
-      total: 1,
-      avgRequestMs: ADOBE_AVG_REQ_MS,
-    });
-    const salesRes = await fetchAdobeSalesWindow(
-      session,
-      `${startYear}-01-01`,
-      today,
-      (done, total) =>
-        onProgress({
-          step: 'sales',
-          done,
-          total,
-          avgRequestMs: ADOBE_AVG_REQ_MS,
-        })
-    );
-    const allRows: AdobeSaleRow[] = salesRes.rows;
+    const allRows: AdobeSaleRow[] = [...(partial.salesRows ?? [])];
+    if (!partial.salesComplete) {
+      const salesStartPage = Math.max(1, (partial.salesPagesDone ?? 0) + 1);
+      let salesTotal = Math.max(2, salesStartPage + 1);
+      onProgress({
+        step: 'sales',
+        done: partial.salesPagesDone ?? 0,
+        total: salesTotal,
+        avgRequestMs: ADOBE_AVG_REQ_MS,
+      });
+      await fetchAdobeSalesWindow(
+        session,
+        `${startYear}-01-01`,
+        today,
+        (done, total, pageRows) => {
+          allRows.push(...pageRows);
+          partial.salesPagesDone = done;
+          partial.salesRows = allRows;
+          partialDirty = true;
+          salesTotal = total + 1;
+          onProgress({
+            step: 'sales',
+            done,
+            total: salesTotal,
+            avgRequestMs: ADOBE_AVG_REQ_MS,
+          });
+          if (done % CHECKPOINT_EVERY === 0) {
+            void persistPartial();
+          }
+        },
+        salesStartPage
+      );
+      partial.salesComplete = true;
+      await persistPartial();
+    }
 
     // 3. Other payments (Firefly Contributor Bonus, etc.)
     const otherPayments = await fetchAdobeOtherPayments(
@@ -206,9 +250,11 @@ export const collectAdobeDataset = async (
       today
     );
 
-    // 4. Optional fallback: try to recover creationDate for deleted sold assets.
+    // 4. Optional fallback: try to recover creationDate for sold assets missing it.
     const portfolioById = new Map(portfolioWithStats.map((p) => [p.id, p]));
-    const hasMissingDates = allRows.some((r) => !portfolioById.has(r.mediaId));
+    const hasMissingDates = allRows.some(
+      (r) => !portfolioById.get(r.mediaId)?.createdAt
+    );
     let topSellerDates = new Map<string, string>();
     if (hasMissingDates) {
       try {
@@ -218,10 +264,17 @@ export const collectAdobeDataset = async (
           threeYearsAgo,
           today
         );
-      } catch {
+      } catch (err) {
+        if (err instanceof SyncPausedError) throw err;
         // Non-critical fallback; assets without dates still appear under "No shoot".
       }
     }
+    onProgress({
+      step: 'sales',
+      done: 1,
+      total: 1,
+      avgRequestMs: ADOBE_AVG_REQ_MS,
+    });
 
     // 5. Assemble normalized products (recent detailed sales + portfolio items
     //    whose catalog `nb_downloads` shows sales older than 3 years).
@@ -289,31 +342,34 @@ export const collectAdobeDataset = async (
     }
 
     const otherSales: Sale[] = [...otherPayments];
-    const allDays = new Set([
-      ...dailyEarnings.keys(),
-      ...dailyDownloads.keys(),
-      ...detailEarningsByDay.keys(),
-      ...otherEarningsByDay.keys(),
-    ]);
-    for (const date of [...allDays].sort()) {
-      const targetE = dailyEarnings.get(date) ?? 0;
-      const targetD = dailyDownloads.get(date) ?? 0;
-      const knownE =
-        (detailEarningsByDay.get(date) ?? 0) +
-        (otherEarningsByDay.get(date) ?? 0);
-      const knownD = detailDownloadsByDay.get(date) ?? 0;
-      const diffE = round6(targetE - knownE);
-      const diffD = Math.max(0, Math.round(targetD - knownD));
-      // Ignore sub-cent rounding drift on payout-only days (e.g. other-payments
-      // rounded to 2 decimals vs 12-decimal insights/earnings).
-      if (diffD === 0 && Math.abs(diffE) < 0.01) continue;
-      if (diffD > 0 || Math.abs(diffE) >= 0.0001) {
-        otherSales.push({
-          date,
-          amount: diffE,
-          count: diffD,
-          license: 'adobe_historical',
-        });
+    if (dailyEarnings.size > 0 || dailyDownloads.size > 0) {
+      const allDays = new Set([
+        ...dailyEarnings.keys(),
+        ...dailyDownloads.keys(),
+        ...detailEarningsByDay.keys(),
+        ...otherEarningsByDay.keys(),
+      ]);
+      for (const date of [...allDays].sort()) {
+        if (!dailyEarnings.has(date) && !dailyDownloads.has(date)) continue;
+        const targetE = dailyEarnings.get(date) ?? 0;
+        const targetD = dailyDownloads.get(date) ?? 0;
+        const knownE =
+          (detailEarningsByDay.get(date) ?? 0) +
+          (otherEarningsByDay.get(date) ?? 0);
+        const knownD = detailDownloadsByDay.get(date) ?? 0;
+        const diffE = round6(targetE - knownE);
+        const diffD = Math.max(0, Math.round(targetD - knownD));
+        // Ignore sub-cent rounding drift on payout-only days (e.g. other-payments
+        // rounded to 2 decimals vs 12-decimal insights/earnings).
+        if (diffD === 0 && Math.abs(diffE) < 0.01) continue;
+        if (diffD > 0 || Math.abs(diffE) >= 0.0001) {
+          otherSales.push({
+            date,
+            amount: diffE,
+            count: diffD,
+            license: 'adobe_historical',
+          });
+        }
       }
     }
 
@@ -371,12 +427,15 @@ export const collectAdobeDataset = async (
     const photoCount = portfolio.filter((p) => p.mediaType === 'photo').length;
     const videoCount = portfolio.filter((p) => p.mediaType === 'video').length;
 
-    await clearPartialSync('adobe');
     partialDirty = false;
+
+    const unpaidBalance =
+      overview.unpaidBalance ?? (await session.getAvailableEarnings());
 
     return {
       syncedAt: new Date().toISOString(),
       shutterstockTotal: overview.totalEarnings,
+      unpaidBalance,
       shutterstockDownloads: overview.totalDownloads,
       portfolioSize: portfolio.length,
       photoCount,

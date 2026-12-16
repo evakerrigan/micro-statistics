@@ -342,6 +342,20 @@ export const AllStatsView = ({
                   : formatMoney(deduped.revenuePerPortfolioPhoto)}
               </div>
             </div>
+            <div className={styles.tile}>
+              <div className={styles.tile__label}>
+                {t('stats.unpaidBalance')}
+              </div>
+              <div className={styles.tile__value}>
+                {(() => {
+                  const balances = Object.values(datasets)
+                    .map((d) => d?.unpaidBalance)
+                    .filter((b): b is number => typeof b === 'number');
+                  if (!balances.length) return '—';
+                  return formatMoney(balances.reduce((s, b) => s + b, 0));
+                })()}
+              </div>
+            </div>
           </div>
 
           <h2 className={styles.sectionTitle}>{t('stats.licensesTitle')}</h2>

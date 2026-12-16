@@ -135,6 +135,8 @@ export type Dataset = {
   syncedAt: string;
   /** Lifetime earnings as reported by the stock's earnings summary. */
   shutterstockTotal: number;
+  /** Unpaid balance available / pending payout, if exposed by the stock. */
+  unpaidBalance?: number | null;
   /** Lifetime licensed downloads from summary. */
   shutterstockDownloads?: number;
   /** Total images & videos live in the marketplace. */
@@ -181,6 +183,8 @@ export type CachedMonthAggregate = {
   /** Signature from `/v2/earnings/graph` to skip unchanged closed months. */
   signature: string;
   days: Record<string, CachedDaySales>;
+  /** Month-level reconciliation adjustment when graph total differs from daily aggregate sum. */
+  monthAdjustment?: Sale;
 };
 
 /**
@@ -189,5 +193,6 @@ export type CachedMonthAggregate = {
  */
 export type SyncCache = {
   version: 1;
+  accountId?: string;
   months: Record<string, CachedMonthAggregate>;
 };
