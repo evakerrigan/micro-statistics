@@ -1,0 +1,31 @@
+@use '../../../styles/variables' as *;
+
+.exportData {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: $spacing-xl;
+
+  &__button {
+    padding: $spacing-sm $spacing-md !important;
+    border: 1px solid $color-border !important;
+    border-radius: 8px;
+    color: $color-text-secondary;
+    font-size: 12px;
+
+    &:hover:not(:disabled) {
+      color: $color-text;
+      background: $color-row-hover !important;
+      border-color: $color-text-secondary !important;
+    }
+
+    &:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $color-accent;
+      outline-offset: 2px;
+    }
+  }
+}

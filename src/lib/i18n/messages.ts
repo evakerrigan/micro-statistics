@@ -299,6 +299,8 @@ export const en = {
   'data.deleteBody':
     'All downloaded sales across all microstocks, cache, your own shoots, renames and joins, and the theme and language choice will be removed from this browser. Your accounts are not affected. You can load the data again at any time.',
   'data.delete': 'Delete everything',
+  'data.export': 'Export for StockTidy',
+  'data.exporting': 'Exporting…',
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -606,4 +608,6 @@ export const ru: Messages = {
   'data.deleteBody':
     'Из этого браузера удалятся все скачанные продажи по всем микростокам, кэш, свои съёмки, переименования и объединения, а также выбор темы и языка. Аккаунты не затрагиваются. Данные можно загрузить заново в любой момент.',
   'data.delete': 'Удалить всё',
+  'data.export': 'Экспорт для StockTidy',
+  'data.exporting': 'Экспорт…',
 };

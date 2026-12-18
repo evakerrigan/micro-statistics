@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AllStatsView } from '@/features/stats';
-import { ClearData } from '@/features/sync';
+import { ClearData, ExportData } from '@/features/sync';
 import { useI18n } from '@/hooks/use-i18n';
 import {
   loadAllDatasets,
@@ -81,7 +81,12 @@ export const AllRoute = () => {
           namesByStock={state.namesByStock}
         />
       )}
-      {hasAny && <ClearData />}
+      {hasAny && (
+        <div className={styles.dashboard__actions}>
+          <ExportData />
+          <ClearData />
+        </div>
+      )}
     </div>
   );
 };

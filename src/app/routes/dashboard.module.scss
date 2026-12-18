@@ -21,4 +21,11 @@
       margin: 0;
     }
   }
+
+  &__actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: $spacing-sm;
+  }
 }
