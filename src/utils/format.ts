@@ -118,6 +118,37 @@ const MONTHS_SHORT = {
   ],
 };
 
+const MONTHS_LONG = {
+  en: [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ],
+  ru: [
+    'Январь',
+    'Февраль',
+    'Март',
+    'Апрель',
+    'Май',
+    'Июнь',
+    'Июль',
+    'Август',
+    'Сентябрь',
+    'Октябрь',
+    'Ноябрь',
+    'Декабрь',
+  ],
+};
+
 /** `2026-08` -> `Aug` / `авг` */
 export const formatMonthShort = (key: string) =>
   MONTHS_SHORT[getActiveLanguage()][Number(key.split('-')[1]) - 1];
@@ -125,6 +156,10 @@ export const formatMonthShort = (key: string) =>
 /** `2026-08` -> `Aug 2026` / `авг 2026` */
 export const formatMonth = (key: string) =>
   `${formatMonthShort(key)} ${key.split('-')[0]}`;
+
+/** `2026-08` -> `August 2026` / `Август 2026` */
+export const formatMonthLong = (key: string) =>
+  `${MONTHS_LONG[getActiveLanguage()][Number(key.split('-')[1]) - 1]} ${key.split('-')[0]}`;
 
 const pluralRu = (n: number, one: string, few: string, many: string) => {
   const mod10 = n % 10;

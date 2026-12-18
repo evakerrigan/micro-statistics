@@ -20,8 +20,9 @@ import { combineAllStats, STOCK_NAME_KEYS } from '../utils/combine';
 import { matchAcrossStocks } from '../utils/match-assets';
 import {
   buildRecentFeed,
-  cutoffDateIso,
+  filterDatasetMonth,
   filterDatasetSince,
+  twoMonthsWindow,
 } from '../utils/recent-sales';
 import { licenseLabel } from '../utils/shoot-labels';
 import {
@@ -174,19 +175,19 @@ export const AllStatsView = ({
     [combined.shoots]
   );
 
-  const recentCutoff = useMemo(() => cutoffDateIso(30), []);
+  const recentWindow = useMemo(() => twoMonthsWindow(), []);
   const recentDatasets = useMemo(() => {
     const next: Partial<Record<StockId, Dataset>> = {};
     for (const stock of STOCK_IDS) {
       const ds = effectiveDatasets[stock];
-      if (ds) next[stock] = filterDatasetSince(ds, recentCutoff);
+      if (ds) next[stock] = filterDatasetSince(ds, recentWindow.cutoff);
     }
     return next;
-  }, [effectiveDatasets, recentCutoff]);
+  }, [effectiveDatasets, recentWindow.cutoff]);
 
   const recentFeed = useMemo(
-    () => buildRecentFeed(recentDatasets, recentCutoff),
-    [recentDatasets, recentCutoff]
+    () => buildRecentFeed(recentDatasets, recentWindow.cutoff),
+    [recentDatasets, recentWindow.cutoff]
   );
 
   const recentCombined = useMemo(
@@ -216,6 +217,45 @@ export const AllStatsView = ({
       assetMatches.value,
     ]
   );
+
+  const recentMergedPhotosByMonth = useMemo(() => {
+    const result: Record<string, typeof recentMergedPhotos> = {};
+    const activeHashes = hashesReady ? hashes : {};
+    const activeMatches = assetMatches.ready
+      ? assetMatches.value
+      : { links: [], unlinks: [] };
+    for (const monthKey of recentWindow.months) {
+      const monthDatasets: Partial<Record<StockId, Dataset>> = {};
+      for (const stock of STOCK_IDS) {
+        const ds = recentDatasets[stock];
+        if (ds) monthDatasets[stock] = filterDatasetMonth(ds, monthKey);
+      }
+      const monthCombined = combineAllStats(
+        monthDatasets,
+        manualByStock,
+        mergesByStock,
+        namesByStock,
+        t
+      );
+      result[monthKey] = matchAcrossStocks(
+        monthCombined.photoParts,
+        activeHashes,
+        activeMatches
+      );
+    }
+    return result;
+  }, [
+    recentWindow.months,
+    recentDatasets,
+    manualByStock,
+    mergesByStock,
+    namesByStock,
+    t,
+    hashesReady,
+    hashes,
+    assetMatches.ready,
+    assetMatches.value,
+  ]);
 
   const tabCounts: Record<TabId, string | number> = {
     photos: deduped.publishedPhotos
@@ -443,10 +483,12 @@ export const AllStatsView = ({
             <RecentSalesView
               mode="top"
               datasets={recentDatasets}
+              months={recentWindow.months}
               showStockColumn
-              renderTop={(summary) => (
+              renderTop={(monthKey, summary) => (
                 <MergedPhotosTable
-                  rows={recentMergedPhotos}
+                  key={monthKey}
+                  rows={recentMergedPhotosByMonth[monthKey] ?? []}
                   stocks={combined.activeStocks}
                   hashes={hashes}
                   hashStatus={hashStatus}
@@ -464,6 +506,7 @@ export const AllStatsView = ({
             <RecentSalesView
               mode="feed"
               datasets={recentDatasets}
+              months={recentWindow.months}
               showStockColumn
             />
           )}

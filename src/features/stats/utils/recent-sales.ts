@@ -12,32 +12,57 @@ export type RecentSaleEvent = {
 
 const round = (n: number) => Math.round(n * 10000) / 10000;
 
+export const RECENT_SALES_DAYS = 60;
+
 /** Returns an ISO date (`YYYY-MM-DD`) `days` days ago (inclusive of today). */
-export const cutoffDateIso = (days = 30, now = new Date()): string => {
+export const cutoffDateIso = (
+  days = RECENT_SALES_DAYS,
+  now = new Date()
+): string => {
   const d = new Date(now);
   d.setDate(d.getDate() - Math.max(0, days - 1));
   return d.toISOString().slice(0, 10);
 };
 
-/**
- * Returns a copy of `dataset` containing only sales on or after `cutoff`
- * (`YYYY-MM-DD`), with `lifetimeDownloads` cleared so counts reflect the window.
- */
-export const filterDatasetSince = (
+const monthKeyOf = (year: number, monthIndexZeroBased: number): string => {
+  const d = new Date(year, monthIndexZeroBased, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+export type TwoMonthsWindow = {
+  /** First day of previous month (`YYYY-MM-01`). */
+  cutoff: string;
+  /** Month keys in descending order: `[currentMonth, previousMonth]`. */
+  months: [string, string];
+};
+
+/** Returns `[currentMonth, previousMonth]` and the `YYYY-MM-01` cutoff of previous month. */
+export const twoMonthsWindow = (now = new Date()): TwoMonthsWindow => {
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const current = monthKeyOf(y, m);
+  const previous = monthKeyOf(y, m - 1);
+  return {
+    cutoff: `${previous}-01`,
+    months: [current, previous],
+  };
+};
+
+const filterDataset = (
   dataset: Dataset,
-  cutoff: string
+  match: (date: string) => boolean
 ): Dataset => {
   const products: Product[] = [];
   for (const product of dataset.products) {
-    const recentSales = product.sales.filter((s) => s.date >= cutoff);
-    if (recentSales.length === 0) continue;
+    const matchedSales = product.sales.filter((s) => match(s.date));
+    if (matchedSales.length === 0) continue;
     products.push({
       ...product,
-      sales: recentSales,
+      sales: matchedSales,
       lifetimeDownloads: undefined,
     });
   }
-  const otherSales = dataset.otherSales.filter((s) => s.date >= cutoff);
+  const otherSales = dataset.otherSales.filter((s) => match(s.date));
   return {
     ...dataset,
     products,
@@ -45,18 +70,35 @@ export const filterDatasetSince = (
   };
 };
 
-/** Collects a chronological list of sale events on or after `cutoff`. */
+/**
+ * Returns a copy of `dataset` containing only sales on or after `cutoff`
+ * (`YYYY-MM-DD`), with `lifetimeDownloads` cleared so counts reflect the window.
+ */
+export const filterDatasetSince = (dataset: Dataset, cutoff: string): Dataset =>
+  filterDataset(dataset, (date) => date >= cutoff);
+
+/** Returns a copy of `dataset` containing only sales within `monthKey` (`YYYY-MM`). */
+export const filterDatasetMonth = (
+  dataset: Dataset,
+  monthKey: string
+): Dataset => filterDataset(dataset, (date) => date.startsWith(monthKey));
+
+/** Collects a chronological list of sale events on or after `cutoff` (or all if omitted). */
 export const buildRecentFeed = (
   datasets: Partial<Record<StockId, Dataset>>,
-  cutoff: string
+  cutoff = ''
 ): {
   events: RecentSaleEvent[];
   totalRevenue: number;
   totalCount: number;
+  otherRevenue: number;
+  otherCount: number;
 } => {
   const events: RecentSaleEvent[] = [];
   let totalRevenue = 0;
   let totalCount = 0;
+  let otherRevenue = 0;
+  let otherCount = 0;
 
   for (const [stockKey, ds] of Object.entries(datasets)) {
     if (!ds) continue;
@@ -85,6 +127,8 @@ export const buildRecentFeed = (
       if (s.date < cutoff) continue;
       totalRevenue += s.amount;
       totalCount += s.count;
+      otherRevenue += s.amount;
+      otherCount += s.count;
       events.push({
         id: `${stock}:other:${s.date}:${s.license ?? ''}:${i}`,
         stock,
@@ -106,5 +150,7 @@ export const buildRecentFeed = (
     events,
     totalRevenue: round(totalRevenue),
     totalCount,
+    otherRevenue: round(otherRevenue),
+    otherCount,
   };
 };

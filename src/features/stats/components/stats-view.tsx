@@ -12,8 +12,9 @@ import { buildStats } from '../utils/aggregate';
 import { STOCK_NAME_KEYS } from '../utils/combine';
 import {
   buildRecentFeed,
-  cutoffDateIso,
+  filterDatasetMonth,
   filterDatasetSince,
+  twoMonthsWindow,
 } from '../utils/recent-sales';
 import { licenseLabel } from '../utils/shoot-labels';
 import {
@@ -101,14 +102,14 @@ export const StatsView = ({
     [stats.shoots]
   );
 
-  const recentCutoff = useMemo(() => cutoffDateIso(30), []);
+  const recentWindow = useMemo(() => twoMonthsWindow(), []);
   const recentDataset = useMemo(
-    () => filterDatasetSince(effectiveDataset, recentCutoff),
-    [effectiveDataset, recentCutoff]
+    () => filterDatasetSince(effectiveDataset, recentWindow.cutoff),
+    [effectiveDataset, recentWindow.cutoff]
   );
   const recentFeed = useMemo(
-    () => buildRecentFeed({ [stock]: recentDataset }, recentCutoff),
-    [stock, recentDataset, recentCutoff]
+    () => buildRecentFeed({ [stock]: recentDataset }, recentWindow.cutoff),
+    [stock, recentDataset, recentWindow.cutoff]
   );
   const recentStats = useMemo(
     () =>
@@ -121,6 +122,27 @@ export const StatsView = ({
       ),
     [recentDataset, manual.value, merges.value, shootNames.value, stock]
   );
+  const recentStatsByMonth = useMemo(() => {
+    const result: Record<string, typeof recentStats> = {};
+    for (const monthKey of recentWindow.months) {
+      const monthDataset = filterDatasetMonth(recentDataset, monthKey);
+      result[monthKey] = buildStats(
+        monthDataset,
+        manual.value,
+        merges.value,
+        shootNames.value,
+        stock
+      );
+    }
+    return result;
+  }, [
+    recentWindow.months,
+    recentDataset,
+    manual.value,
+    merges.value,
+    shootNames.value,
+    stock,
+  ]);
 
   // Wait for user customizations, so «No shoot» or old names don't flash on load.
   if (!ready) return null;
@@ -319,18 +341,27 @@ export const StatsView = ({
         <RecentSalesView
           mode="top"
           datasets={{ [stock]: recentDataset }}
-          renderTop={(summary) => (
-            <PhotosTable
-              photos={recentStats.photos}
-              shoots={recentStats.shoots}
-              licenses={recentStats.assetLicenses}
-              toolbarEnd={summary}
-            />
-          )}
+          months={recentWindow.months}
+          renderTop={(monthKey, summary) => {
+            const ms = recentStatsByMonth[monthKey];
+            return (
+              <PhotosTable
+                key={monthKey}
+                photos={ms?.photos ?? []}
+                shoots={ms?.shoots ?? []}
+                licenses={ms?.assetLicenses ?? []}
+                toolbarEnd={summary}
+              />
+            );
+          }}
         />
       )}
       {tab === 'recentFeed' && (
-        <RecentSalesView mode="feed" datasets={{ [stock]: recentDataset }} />
+        <RecentSalesView
+          mode="feed"
+          datasets={{ [stock]: recentDataset }}
+          months={recentWindow.months}
+        />
       )}
       {tab === 'months' && (
         <MonthsView

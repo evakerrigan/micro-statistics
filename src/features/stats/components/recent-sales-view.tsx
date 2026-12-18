@@ -2,13 +2,14 @@ import { type ReactNode, useMemo, useState } from 'react';
 import { useI18n } from '@/hooks/use-i18n';
 import { MOBILE_QUERY, useMediaQuery } from '@/hooks/use-media-query';
 import type { Dataset, StockId } from '@/types/stock';
-import { formatDate, formatMoney } from '@/utils/format';
+import { formatDate, formatMoney, formatMonthLong } from '@/utils/format';
 import { type SortAccessors, useSort } from '../hooks/use-sort';
 import { STOCK_NAME_KEYS } from '../utils/combine';
 import {
   buildRecentFeed,
-  cutoffDateIso,
+  filterDatasetMonth,
   type RecentSaleEvent,
+  twoMonthsWindow,
 } from '../utils/recent-sales';
 import { licenseLabel } from '../utils/shoot-labels';
 import { CardStat, RevenueBox } from './card-stat';
@@ -26,25 +27,47 @@ type RecentMode = 'feed' | 'top';
 type RecentSalesViewProps = {
   mode: RecentMode;
   datasets: Partial<Record<StockId, Dataset>>;
+  months?: string[];
   showStockColumn?: boolean;
-  renderTop?: (summary: ReactNode) => ReactNode;
+  renderTop?: (monthKey: string, summary: ReactNode) => ReactNode;
 };
 
-export const RecentSalesView = ({
-  mode,
-  datasets,
-  showStockColumn = false,
-  renderTop,
-}: RecentSalesViewProps) => {
-  const { t } = useI18n();
-  const mobile = useMediaQuery(MOBILE_QUERY);
-  const [page, setPage] = useState(1);
+type MonthSummaryProps = {
+  label: string;
+  revenue: number;
+  count: number;
+};
 
-  const cutoff = useMemo(() => cutoffDateIso(30), []);
-  const { events, totalRevenue, totalCount } = useMemo(
-    () => buildRecentFeed(datasets, cutoff),
-    [datasets, cutoff]
+const SummaryLine = ({ label, revenue, count }: MonthSummaryProps) => {
+  const { t } = useI18n();
+  return (
+    <span className={recentStyles.summary}>
+      <span>{label}</span>
+      <strong className={recentStyles.amount}>{formatMoney(revenue)}</strong>
+      <span>{t('recent.summarySales', { count })}</span>
+    </span>
   );
+};
+
+type RecentFeedSectionProps = {
+  monthKey: string;
+  events: RecentSaleEvent[];
+  totalRevenue: number;
+  totalCount: number;
+  showStockColumn: boolean;
+  mobile: boolean;
+};
+
+const RecentFeedSection = ({
+  monthKey,
+  events,
+  totalRevenue,
+  totalCount,
+  showStockColumn,
+  mobile,
+}: RecentFeedSectionProps) => {
+  const { t } = useI18n();
+  const [page, setPage] = useState(1);
 
   const accessors = useMemo<SortAccessors<RecentSaleEvent>>(
     () => ({
@@ -87,23 +110,12 @@ export const RecentSalesView = ({
     { label: t('recent.col.license'), columnKey: 'license' },
   ];
 
-  const summaryNode = (
-    <span className={recentStyles.summary}>
-      <span>{t('recent.summaryLabel')}</span>
-      <strong className={recentStyles.amount}>
-        {formatMoney(totalRevenue)}
-      </strong>
-      <span>{t('recent.summarySales', { count: totalCount })}</span>
-    </span>
-  );
-
-  if (mode === 'top') {
-    return <>{renderTop?.(summaryNode)}</>;
-  }
-
   return (
-    <>
-      <div className={recentStyles.header}>{summaryNode}</div>
+    <section className={recentStyles.section}>
+      <div className={recentStyles.sectionHeader}>
+        <h3 className={recentStyles.monthTitle}>{formatMonthLong(monthKey)}</h3>
+        <SummaryLine label="" revenue={totalRevenue} count={totalCount} />
+      </div>
 
       {mobile ? (
         <>
@@ -114,7 +126,7 @@ export const RecentSalesView = ({
             onSort={toggle}
           />
           {sorted.length === 0 && (
-            <p className={styles.table__empty}>{t('recent.empty')}</p>
+            <p className={styles.table__empty}>{t('recent.emptyMonth')}</p>
           )}
           <div className={cardStyles.cards}>
             {paged.map((ev) => (
@@ -244,7 +256,7 @@ export const RecentSalesView = ({
                 {sorted.length === 0 && (
                   <tr>
                     <td colSpan={columnCount} className={styles.table__empty}>
-                      {t('recent.empty')}
+                      {t('recent.emptyMonth')}
                     </td>
                   </tr>
                 )}
@@ -313,6 +325,97 @@ export const RecentSalesView = ({
           />
         </>
       )}
-    </>
+    </section>
+  );
+};
+
+export const RecentSalesView = ({
+  mode,
+  datasets,
+  months,
+  showStockColumn = false,
+  renderTop,
+}: RecentSalesViewProps) => {
+  const { t } = useI18n();
+  const mobile = useMediaQuery(MOBILE_QUERY);
+  const monthKeys = useMemo(() => months ?? twoMonthsWindow().months, [months]);
+
+  const perMonth = useMemo(
+    () =>
+      monthKeys.map((monthKey) => {
+        const monthDatasets: Partial<Record<StockId, Dataset>> = {};
+        for (const [stockKey, ds] of Object.entries(datasets)) {
+          if (ds)
+            monthDatasets[stockKey as StockId] = filterDatasetMonth(
+              ds,
+              monthKey
+            );
+        }
+        return {
+          monthKey,
+          ...buildRecentFeed(monthDatasets),
+        };
+      }),
+    [datasets, monthKeys]
+  );
+
+  const totalCount = perMonth.reduce((sum, m) => sum + m.totalCount, 0);
+
+  if (mode === 'top') {
+    return (
+      <div className={recentStyles.sections}>
+        {perMonth.map((m) => {
+          const hasOther =
+            m.otherCount > 0 || Math.abs(m.otherRevenue) >= 0.0001;
+          const monthSummary = (
+            <SummaryLine
+              label={`${formatMonthLong(m.monthKey)}:`}
+              revenue={m.totalRevenue}
+              count={m.totalCount}
+            />
+          );
+          return (
+            <section key={m.monthKey} className={recentStyles.section}>
+              {renderTop?.(m.monthKey, monthSummary)}
+              {hasOther && (
+                <div className={recentStyles.otherRow}>
+                  <span className={recentStyles.otherLabel}>
+                    {t('recent.otherSale')}
+                  </span>
+                  <span className={recentStyles.otherMeta}>
+                    <strong className={recentStyles.otherAmount}>
+                      {formatMoney(m.otherRevenue)}
+                    </strong>
+                    {m.otherCount > 0 && (
+                      <span>
+                        {t('recent.summarySales', { count: m.otherCount })}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return totalCount === 0 ? (
+    <p className={styles.table__empty}>{t('recent.empty')}</p>
+  ) : (
+    <div className={recentStyles.sections}>
+      {perMonth.map((m) => (
+        <RecentFeedSection
+          key={m.monthKey}
+          monthKey={m.monthKey}
+          events={m.events}
+          totalRevenue={m.totalRevenue}
+          totalCount={m.totalCount}
+          showStockColumn={showStockColumn}
+          mobile={mobile}
+        />
+      ))}
+    </div>
   );
 };

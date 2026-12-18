@@ -58,3 +58,65 @@
   color: $color-text;
   font-weight: 500;
 }
+
+.otherRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-md;
+  flex-wrap: wrap;
+  margin-top: $spacing-md;
+  padding: 10px $spacing-md;
+  background: $color-surface;
+  border: 1px solid $color-border;
+  border-radius: 8px;
+  font-size: 13px;
+  color: $color-text-secondary;
+}
+
+.otherLabel {
+  color: $color-text;
+  font-weight: 500;
+}
+
+.otherMeta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.otherAmount {
+  font-weight: 700;
+  color: $color-text;
+  background: $color-revenue-bg;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-xl;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: $spacing-md;
+  flex-wrap: wrap;
+  margin-bottom: $spacing-sm;
+}
+
+.monthTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: $color-text;
+}
