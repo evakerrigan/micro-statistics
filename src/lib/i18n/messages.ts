@@ -301,6 +301,7 @@ export const en = {
   'data.delete': 'Delete everything',
   'data.export': 'Export for StockTidy',
   'data.exporting': 'Exporting…',
+  'data.exportProgress': 'Hashing {{done}}/{{total}}…',
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -610,4 +611,5 @@ export const ru: Messages = {
   'data.delete': 'Удалить всё',
   'data.export': 'Экспорт для StockTidy',
   'data.exporting': 'Экспорт…',
+  'data.exportProgress': 'Слепки {{done}}/{{total}}…',
 };

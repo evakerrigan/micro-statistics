@@ -1,5 +1,8 @@
 import { useState } from 'react';
-import { HASH_VERSION } from '@/features/stats/utils/image-hash';
+import {
+  computeMissingFingerprints,
+  HASH_VERSION,
+} from '@/features/stats/utils/image-hash';
 import { useI18n } from '@/hooks/use-i18n';
 import {
   loadAllDatasets,
@@ -8,6 +11,7 @@ import {
   loadManualShoots,
   loadShootMerges,
   loadShootNames,
+  mergeImageHashes,
 } from '@/lib/storage';
 import { STOCK_IDS, type StockId } from '@/types/stock';
 import styles from './export-data.module.scss';
@@ -22,20 +26,25 @@ const mapByStock = async <T,>(
 };
 
 /**
- * Exports synced datasets, image fingerprints, and shoot metadata as a JSON
- * file for external tools such as StockTidy.
+ * Exports synced datasets, image fingerprints (computing any missing ones for
+ * unsold portfolio items), and shoot metadata as JSON for StockTidy.
  */
 export const ExportData = () => {
   const { t } = useI18n();
   const [exporting, setExporting] = useState(false);
+  const [progress, setProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
 
   const handleExport = async () => {
     if (exporting) return;
     setExporting(true);
+    setProgress(null);
     try {
       const [
         datasets,
-        imageHashes,
+        initialHashes,
         assetMatchOverrides,
         shootNames,
         manualShoots,
@@ -49,12 +58,45 @@ export const ExportData = () => {
         mapByStock(loadShootMerges),
       ]);
 
+      // Collect all unique portfolio + product items so unsold photos get fingerprinted too
+      const byUid = new Map<string, string>();
+      for (const stock of STOCK_IDS) {
+        const ds = datasets[stock];
+        if (!ds) continue;
+        for (const item of ds.portfolio ?? []) {
+          if (item.thumbUrl) byUid.set(`${stock}:${item.id}`, item.thumbUrl);
+        }
+        for (const item of ds.products ?? []) {
+          if (item.thumbUrl) byUid.set(`${stock}:${item.id}`, item.thumbUrl);
+        }
+      }
+
+      const items = Array.from(byUid.entries()).map(([uid, thumbUrl]) => ({
+        uid,
+        thumbUrl,
+      }));
+
+      const hashResult = await computeMissingFingerprints(
+        items,
+        initialHashes,
+        (batch) => {
+          setProgress({ done: batch.done, total: batch.total });
+          if (batch.snapshot && Object.keys(batch.snapshot).length > 0) {
+            void mergeImageHashes(batch.snapshot).catch(() => {});
+          }
+        }
+      );
+
+      if (Object.keys(hashResult.added).length > 0) {
+        await mergeImageHashes(hashResult.added).catch(() => {});
+      }
+
       const payload = {
         version: 1,
         exportedAt: new Date().toISOString(),
         hashVersion: HASH_VERSION,
         datasets,
-        imageHashes,
+        imageHashes: hashResult.hashes,
         assetMatchOverrides,
         shootNames,
         manualShoots,
@@ -75,8 +117,18 @@ export const ExportData = () => {
       URL.revokeObjectURL(url);
     } finally {
       setExporting(false);
+      setProgress(null);
     }
   };
+
+  const label = exporting
+    ? progress && progress.total > 0
+      ? t('data.exportProgress', {
+          done: progress.done,
+          total: progress.total,
+        })
+      : t('data.exporting')
+    : t('data.export');
 
   return (
     <div className={styles.exportData}>
@@ -86,7 +138,7 @@ export const ExportData = () => {
         disabled={exporting}
         onClick={handleExport}
       >
-        {exporting ? t('data.exporting') : t('data.export')}
+        {label}
       </button>
     </div>
   );
