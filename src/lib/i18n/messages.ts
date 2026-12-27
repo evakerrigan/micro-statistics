@@ -88,7 +88,7 @@ export const en = {
   'sync.adobeErrorFormat':
     'Adobe Stock returned unexpected data — the site may have changed. Please tell the author.',
   'sync.istockErrorAuthAccount':
-    'Getty Account Management authorization failed. Make sure you are logged in specifically at https://accountmanagement.gettyimages.com/Reports/Export — check your browser’s address bar to confirm that exact URL is open, rather than another iStock or Getty domain.',
+    'Getty Account Management authorization failed. Make sure you are logged in specifically at https://accountmanagement.gettyimages.com/Reports/Export — check your browser’s address bar to confirm that exact URL is open, rather than another iStock or Getty domain, and NOT https://esp.gettyimages.com/.',
   'sync.istockErrorAuthEsp':
     'Getty ESP returned no data. Make sure you are logged in at esp.gettyimages.com.',
   'sync.istockErrorHttp': 'iStock / Getty responded with error {status}.',
@@ -395,7 +395,7 @@ export const ru: Messages = {
   'sync.adobeErrorFormat':
     'Ответ Adobe Stock выглядит не так, как ожидалось — возможно, сайт изменился. Напишите, пожалуйста, автору.',
   'sync.istockErrorAuthAccount':
-    'Ошибка авторизации в Getty Account Management. Убедитесь, что вы вошли в аккаунт именно по адресу https://accountmanagement.gettyimages.com/Reports/Export — проверьте адресную строку браузера: там должен быть открыт именно этот URL, а не другой сайт iStock или Getty.',
+    'Ошибка авторизации в Getty Account Management. Убедитесь, что вы вошли в аккаунт именно по адресу https://accountmanagement.gettyimages.com/Reports/Export — проверьте адресную строку браузера: там должен быть открыт именно этот URL, а не другой сайт iStock или Getty, и НЕ этот адрес https://esp.gettyimages.com/.',
   'sync.istockErrorAuthEsp':
     'Getty ESP не вернул данные. Проверьте, что вы вошли на esp.gettyimages.com.',
   'sync.istockErrorHttp': 'iStock / Getty ответил ошибкой {status}.',

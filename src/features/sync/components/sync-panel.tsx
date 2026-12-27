@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/hooks/use-i18n';
 import {
@@ -108,6 +108,36 @@ const errorMessage = (error: unknown, stock: SyncableStock, t: Translate) => {
   }
   return msg;
 };
+
+const URL_SPLIT_RE = /(https?:\/\/[^\s]+)/g;
+const TRAILING_PUNCT_RE = /[.,;:!?"')\]—–]+$/;
+// Keep the negative-example URL as plain text so users don't click it by mistake.
+const NON_LINK_ERROR_URLS = new Set(['https://esp.gettyimages.com/']);
+
+const renderMessageWithLinks = (text: string) =>
+  text.split(URL_SPLIT_RE).map((part, index) => {
+    if (!part.startsWith('http://') && !part.startsWith('https://')) {
+      return <Fragment key={index}>{part}</Fragment>;
+    }
+    const trailing = part.match(TRAILING_PUNCT_RE)?.[0] ?? '';
+    const href = trailing ? part.slice(0, -trailing.length) : part;
+    if (NON_LINK_ERROR_URLS.has(href)) {
+      return <Fragment key={index}>{part}</Fragment>;
+    }
+    return (
+      <Fragment key={index}>
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={styles.syncPanel__errorLink}
+        >
+          {href}
+        </a>
+        {trailing}
+      </Fragment>
+    );
+  });
 
 const formatDurationMs = (ms: number): string => {
   const totalSec = Math.max(0, Math.ceil(ms / 1000));
@@ -381,7 +411,7 @@ export const SyncPanel = ({
       {error !== null && (
         <div role="alert" className={styles.syncPanel__error}>
           <p className={styles.syncPanel__errorText}>
-            {errorMessage(error, stock, t)}
+            {renderMessageWithLinks(errorMessage(error, stock, t))}
           </p>
           <button
             type="button"
