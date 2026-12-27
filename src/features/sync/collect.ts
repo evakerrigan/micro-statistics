@@ -7,6 +7,7 @@ import {
   openShutterstockSession,
   ShutterstockFormatError,
 } from '@/lib/shutterstock-client';
+import { logSyncEvent } from '@/lib/sync-log';
 import {
   loadPartialSync,
   loadSyncCache,
@@ -200,6 +201,7 @@ const fetchMediaPortfolio = async (
   // on same-day uploads), sweep from sortOrder=newest until we reach `total`
   // or hit 5 consecutive pages with no new items.
   if (byId.size < total && pageCount > 1) {
+    const afterOldest = byId.size;
     let consecutiveZeroNew = 0;
     let sinceSave = 0;
     for (let page = 1; page <= pageCount && byId.size < total; page++) {
@@ -219,6 +221,19 @@ const fetchMediaPortfolio = async (
       }
       if (consecutiveZeroNew >= 5) break;
     }
+    logSyncEvent(
+      `${mediaType} newest sweep: ${afterOldest} -> ${byId.size}/${total}`,
+      'shutterstock',
+      'portfolio'
+    );
+  }
+
+  if (byId.size < total - 5) {
+    logSyncEvent(
+      `incomplete ${mediaType} portfolio: ${byId.size}/${total}`,
+      'shutterstock',
+      'portfolio'
+    );
   }
 
   await onCheckpoint([...byId.values()], [...doneSet], total, headIds);

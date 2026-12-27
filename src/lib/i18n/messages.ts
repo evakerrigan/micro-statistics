@@ -118,6 +118,8 @@ export const en = {
   'stats.unpaidBalance': 'Balance due',
   'stats.mismatch':
     '{stock} shows lifetime earnings of {total}, but {collected} was collected ({diff} difference). Try updating again.',
+  'stats.portfolioIncomplete':
+    '{stock} API returned only {loaded} of {total} portfolio files. All sales are included, but some unsold files may be missing from shoots.',
   'stats.unmatched':
     '{count} sold {count|file|files} worth {amount} {count|has|have} no upload date. Open the “No shoot” row, tick the files of one shoot and group them into your own shoot.',
   'stats.adobeHistorical':
@@ -425,6 +427,8 @@ export const ru: Messages = {
   'stats.unpaidBalance': 'Остаток к выплате',
   'stats.mismatch':
     '{stock} показывает общий доход {total}, а собрано {collected} (разница {diff}). Попробуйте обновить данные ещё раз.',
+  'stats.portfolioIncomplete':
+    'API {stock} отдал только {loaded} из {total} файлов портфеля. Все продажи учтены, но часть непроданных файлов может отсутствовать в съёмках.',
   'stats.unmatched':
     '{count} проданных файлов на {amount} не имеют даты загрузки. Откройте строку «Без съёмки», отметьте файлы одной съёмки и соберите из них свою съёмку.',
   'stats.adobeHistorical':

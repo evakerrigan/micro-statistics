@@ -172,6 +172,17 @@ export const StatsView = ({
     recentFeed: recentFeed.totalCount,
   };
 
+  const portfolioIncomplete =
+    dataset.portfolioSize > 0 &&
+    dataset.portfolio.length < dataset.portfolioSize - 5;
+  const portfolioIncompleteMsg = portfolioIncomplete
+    ? t('stats.portfolioIncomplete', {
+        stock: t(STOCK_NAME_KEYS[stock]),
+        loaded: dataset.portfolio.length,
+        total: dataset.portfolioSize,
+      })
+    : null;
+
   return (
     <div className={styles.stats}>
       <h2 className={styles.sectionTitle}>{t('stats.overviewTitle')}</h2>
@@ -194,6 +205,14 @@ export const StatsView = ({
               {' '}
               {t('stats.of', { n: stats.publishedPhotos })}
             </span>
+            {portfolioIncompleteMsg && (
+              <span
+                className={styles.tile__warn}
+                title={portfolioIncompleteMsg}
+              >
+                ⚠ {dataset.portfolio.length}/{dataset.portfolioSize}
+              </span>
+            )}
           </div>
           {stats.videoCount > 0 && (
             <div className={styles.tile__sub}>
@@ -259,6 +278,9 @@ export const StatsView = ({
         ))}
       </div>
 
+      {portfolioIncompleteMsg && (
+        <p className={styles.notice}>{portfolioIncompleteMsg}</p>
+      )}
       {Math.abs(missing) >= 0.02 && (
         <p className={styles.notice}>
           {t('stats.mismatch', {

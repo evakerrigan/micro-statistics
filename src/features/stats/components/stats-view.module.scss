@@ -49,6 +49,18 @@
     color: $color-text-muted;
   }
 
+  &__warn {
+    display: inline-block;
+    margin-left: $spacing-xs;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    vertical-align: middle;
+    color: $danger-color;
+    background: $danger-color-bg;
+  }
+
   &__sub {
     margin-top: 2px;
     font-size: 11px;
