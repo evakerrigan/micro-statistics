@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom';
+import { FestiveGarland, FestiveTree } from '@/components/ui/festive-garland';
 import { LanguageToggle } from '@/components/ui/language-toggle';
 import { ScrollToTop } from '@/components/ui/scroll-to-top';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
@@ -20,9 +21,13 @@ export const AppLayout = () => {
 
   return (
     <div className={styles.appLayout}>
+      <FestiveGarland />
       <header className={styles.appLayout__header}>
         <div className={styles.appLayout__headerInner}>
-          <h1 className={styles.appLayout__title}>{t('app.title')}</h1>
+          <h1 className={styles.appLayout__title}>
+            <FestiveTree />
+            <span>{t('app.title')}</span>
+          </h1>
           <div className={styles.appLayout__controls}>
             <LanguageToggle />
             <ThemeToggle />

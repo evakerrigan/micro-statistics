@@ -7,7 +7,7 @@
   background-color: $color-main-bg;
 
   &__header {
-    padding: $spacing-lg $spacing-lg 0;
+    padding: $spacing-sm $spacing-lg 0;
   }
 
   &__headerInner {
@@ -21,6 +21,9 @@
   }
 
   &__title {
+    display: flex;
+    align-items: center;
+    gap: $spacing-sm;
     font-size: 1.75rem;
     margin: 0;
   }
