@@ -74,35 +74,114 @@ export type EspContribution = {
 };
 
 const MONTH_ABBR: Record<string, string> = {
+  // English
   jan: '01',
+  january: '01',
   feb: '02',
+  february: '02',
   mar: '03',
+  march: '03',
   apr: '04',
+  april: '04',
   may: '05',
   jun: '06',
+  june: '06',
   jul: '07',
+  july: '07',
   aug: '08',
+  august: '08',
   sep: '09',
+  sept: '09',
+  september: '09',
   oct: '10',
+  october: '10',
   nov: '11',
+  november: '11',
   dec: '12',
+  december: '12',
+  // Russian (.NET / Getty localized abbreviations & full names)
+  янв: '01',
+  январ: '01',
+  январь: '01',
+  января: '01',
+  фев: '02',
+  февр: '02',
+  феврал: '02',
+  февраль: '02',
+  февраля: '02',
+  мар: '03',
+  март: '03',
+  марта: '03',
+  апр: '04',
+  апрел: '04',
+  апрель: '04',
+  апреля: '04',
+  май: '05',
+  мая: '05',
+  июн: '06',
+  июнь: '06',
+  июня: '06',
+  июл: '07',
+  июль: '07',
+  июля: '07',
+  авг: '08',
+  август: '08',
+  августа: '08',
+  сен: '09',
+  сент: '09',
+  сентябр: '09',
+  сентябрь: '09',
+  сентября: '09',
+  окт: '10',
+  октябр: '10',
+  октябрь: '10',
+  октября: '10',
+  ноя: '11',
+  нояб: '11',
+  ноябр: '11',
+  ноябрь: '11',
+  ноября: '11',
+  дек: '12',
+  декабр: '12',
+  декабрь: '12',
+  декабря: '12',
 };
 
-/** Parses `27-Sep-2026` or `Oct-2026` into `YYYY-MM-DD` (or `null`). */
+const parseMonthToken = (raw: string): string | null => {
+  const cleaned = raw.trim().replace(/\.+$/g, '').toLowerCase();
+  if (!cleaned) return null;
+  return (
+    MONTH_ABBR[cleaned] ??
+    MONTH_ABBR[cleaned.slice(0, 4)] ??
+    MONTH_ABBR[cleaned.slice(0, 3)] ??
+    null
+  );
+};
+
+/** Parses `27-Sep-2026`, `06-окт.-2026`, `нояб.-2026`, `06.10.2026` into `YYYY-MM-DD` (or `null`). */
 export const parseGettyDate = (raw: string): string | null => {
   const s = raw.trim();
   if (!s) return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
 
-  const dmy = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(s);
+  const dmy = /^(\d{1,2})[-.\s]+([\p{L}.]+)[-.\s]+(\d{4})$/u.exec(s);
   if (dmy) {
-    const mm = MONTH_ABBR[dmy[2].toLowerCase()];
+    const mm = parseMonthToken(dmy[2]);
     if (mm) return `${dmy[3]}-${mm}-${dmy[1].padStart(2, '0')}`;
   }
 
-  const my = /^([A-Za-z]{3})-(\d{4})$/.exec(s);
+  const dmyNum = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(s);
+  if (dmyNum) {
+    const dd = Number(dmyNum[1]);
+    const mm = Number(dmyNum[2]);
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${dmyNum[3]}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    }
+  }
+
+  const my = /^([\p{L}.]+)[-\s]+(\d{4})$/u.exec(s);
   if (my) {
-    const mm = MONTH_ABBR[my[1].toLowerCase()];
+    const mm = parseMonthToken(my[1]);
     if (mm) return `${my[2]}-${mm}-01`;
   }
 
@@ -195,9 +274,9 @@ const parsePeriodParts = (
     }
   }
 
-  const monYear = /^([A-Za-z]{3})[-\s]+(\d{4})$/.exec(s);
+  const monYear = /^([\p{L}.]+)[-\s]+(\d{4})$/u.exec(s);
   if (monYear) {
-    const mm = MONTH_ABBR[monYear[1].toLowerCase()];
+    const mm = parseMonthToken(monYear[1]);
     if (mm) return { year: monYear[2], month: mm };
   }
 
@@ -373,15 +452,23 @@ export const parseGettyTsv = (text: string): GettyTsvRow[] => {
     if (!salesDate) continue;
 
     const rawRoyalty = get(cols, 'Gross Royalty in USD');
-    const parsedRoyalty = Number(rawRoyalty);
+    const normalizedRoyalty = /^-?\d+,\d+$/.test(rawRoyalty)
+      ? rawRoyalty.replace(',', '.')
+      : rawRoyalty;
+    const parsedRoyalty = Number(normalizedRoyalty);
     if (rawRoyalty === '' || !Number.isFinite(parsedRoyalty)) {
       throw new IstockFormatError(
         'statement TSV row missing numeric Gross Royalty in USD'
       );
     }
     const grossRoyaltyUsd = parsedRoyalty;
+    const rawStmtGross = get(cols, 'StatementSummary_Totals_Gross');
     const statementGrossUsd =
-      Number(get(cols, 'StatementSummary_Totals_Gross')) || 0;
+      Number(
+        /^-?\d+,\d+$/.test(rawStmtGross)
+          ? rawStmtGross.replace(',', '.')
+          : rawStmtGross
+      ) || 0;
 
     rows.push({
       assetId,
