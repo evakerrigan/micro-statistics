@@ -202,26 +202,33 @@
   display: flex;
   // On a phone the tabs don't fit one row.
   flex-wrap: wrap;
-  column-gap: $spacing-lg;
+  column-gap: $spacing-xs;
+  row-gap: $spacing-xs;
   border-bottom: 1px solid $color-border;
   margin: $spacing-lg 0 $spacing-md 0;
 }
 
 .tab {
-  padding: $spacing-sm 0 !important;
+  padding: $spacing-sm $spacing-md !important;
   margin-bottom: -1px;
+  border-radius: 6px 6px 0 0;
   border-bottom: 2px solid transparent !important;
   color: $color-text-secondary;
   font-weight: 600;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
 
   &:hover {
     color: $color-text;
+    background: $color-row-hover;
   }
 }
 
 .tabActive {
   color: $color-text;
-  border-bottom-color: $color-text !important;
+  background: $color-surface;
+  border-bottom-color: $color-chart !important;
 }
 
 .tabWip {
@@ -238,6 +245,7 @@
   }
 
   &.tabActive {
+    background: $color-surface;
     border-bottom-color: var(--color-wip-text) !important;
   }
 }

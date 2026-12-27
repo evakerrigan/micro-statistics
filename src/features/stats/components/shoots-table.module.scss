@@ -62,8 +62,13 @@
 
 .groupingBtnActive {
   background: $color-row-hover;
-  color: $color-text;
-  font-weight: 500;
+  color: $color-chart;
+  font-weight: 600;
+
+  &:hover {
+    background: $color-row-hover;
+    color: $color-chart;
+  }
 }
 
 .groupingPrompt {
