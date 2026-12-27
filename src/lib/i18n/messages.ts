@@ -78,19 +78,19 @@ export const en = {
   'sync.istockKeepOpen':
     'Keep this tab and the Getty Images / ESP tabs open while updating.',
   'sync.errorAuth':
-    'Shutterstock returned no data. Make sure you are logged in at submit.shutterstock.com.',
+    'Shutterstock returned no data. Make sure you are logged in at https://submit.shutterstock.com.',
   'sync.errorHttp': 'Shutterstock responded with error {status}.',
   'sync.errorFormat':
     'Shutterstock returned unexpected data — the site may have changed. Please tell the author.',
   'sync.adobeErrorAuth':
-    'Adobe Stock returned no data. Make sure you are logged in at contributor.stock.adobe.com.',
+    'Adobe Stock returned no data. Make sure you are logged in at https://contributor.stock.adobe.com.',
   'sync.adobeErrorHttp': 'Adobe Stock responded with error {status}.',
   'sync.adobeErrorFormat':
     'Adobe Stock returned unexpected data — the site may have changed. Please tell the author.',
   'sync.istockErrorAuthAccount':
     'Getty Account Management authorization failed. Make sure you are logged in specifically at https://accountmanagement.gettyimages.com/Reports/Export — check your browser’s address bar to confirm that exact URL is open, rather than another iStock or Getty domain, and NOT https://esp.gettyimages.com/.',
   'sync.istockErrorAuthEsp':
-    'Getty ESP returned no data. Make sure you are logged in at esp.gettyimages.com.',
+    'Getty ESP returned no data. Make sure you are logged in at https://esp.gettyimages.com.',
   'sync.istockErrorHttp': 'iStock / Getty responded with error {status}.',
   'sync.istockErrorFormat':
     'iStock / Getty returned unexpected data — the site may have changed. Please tell the author.',
@@ -385,19 +385,19 @@ export const ru: Messages = {
   'sync.istockKeepOpen':
     'Не закрывайте эту вкладку и вкладки Getty Images / ESP, пока идёт обновление.',
   'sync.errorAuth':
-    'Shutterstock не вернул данные. Проверьте, что вы вошли в аккаунт автора на submit.shutterstock.com.',
+    'Shutterstock не вернул данные. Проверьте, что вы вошли в аккаунт автора на https://submit.shutterstock.com.',
   'sync.errorHttp': 'Shutterstock ответил ошибкой {status}.',
   'sync.errorFormat':
     'Ответ Shutterstock выглядит не так, как ожидалось — возможно, сайт изменился. Напишите, пожалуйста, автору.',
   'sync.adobeErrorAuth':
-    'Adobe Stock не вернул данные. Проверьте, что вы вошли в аккаунт автора на contributor.stock.adobe.com.',
+    'Adobe Stock не вернул данные. Проверьте, что вы вошли в аккаунт автора на https://contributor.stock.adobe.com.',
   'sync.adobeErrorHttp': 'Adobe Stock ответил ошибкой {status}.',
   'sync.adobeErrorFormat':
     'Ответ Adobe Stock выглядит не так, как ожидалось — возможно, сайт изменился. Напишите, пожалуйста, автору.',
   'sync.istockErrorAuthAccount':
     'Ошибка авторизации в Getty Account Management. Убедитесь, что вы вошли в аккаунт именно по адресу https://accountmanagement.gettyimages.com/Reports/Export — проверьте адресную строку браузера: там должен быть открыт именно этот URL, а не другой сайт iStock или Getty, и НЕ этот адрес https://esp.gettyimages.com/.',
   'sync.istockErrorAuthEsp':
-    'Getty ESP не вернул данные. Проверьте, что вы вошли на esp.gettyimages.com.',
+    'Getty ESP не вернул данные. Проверьте, что вы вошли на https://esp.gettyimages.com.',
   'sync.istockErrorHttp': 'iStock / Getty ответил ошибкой {status}.',
   'sync.istockErrorFormat':
     'Ответ iStock / Getty выглядит не так, как ожидалось — возможно, сайт изменился. Напишите, пожалуйста, автору.',
