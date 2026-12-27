@@ -167,9 +167,17 @@ export const fetchEarningsSummary = async (
   };
 };
 
+type MediaSummaryBucket = {
+  marketplace?: number;
+};
+
 type MediaSummaryResponse = {
-  photo?: { marketplace?: number };
-  video?: { marketplace?: number };
+  summary?: {
+    photo?: MediaSummaryBucket;
+    video?: MediaSummaryBucket;
+  };
+  photo?: MediaSummaryBucket;
+  video?: MediaSummaryBucket;
 };
 
 export type MediaSummary = {
@@ -186,6 +194,7 @@ export const fetchMediaSummary = async (
   if (!data || typeof data !== 'object') {
     throw new ShutterstockFormatError('media summary returned invalid payload');
   }
+  const summary = data.summary ?? data;
   const parseCount = (raw: unknown): number => {
     if (raw === undefined || raw === null) return 0;
     const n = Number(raw);
@@ -197,8 +206,8 @@ export const fetchMediaSummary = async (
     return n;
   };
   return {
-    photoCount: parseCount(data.photo?.marketplace),
-    videoCount: parseCount(data.video?.marketplace),
+    photoCount: parseCount(summary.photo?.marketplace),
+    videoCount: parseCount(summary.video?.marketplace),
   };
 };
 
@@ -543,12 +552,13 @@ export type PortfolioPage = {
 export const fetchPortfolioPage = async (
   session: ShutterstockSession,
   mediaType: MediaKind,
-  page: number
+  page: number,
+  sortOrder: 'oldest' | 'newest' = 'oldest'
 ): Promise<PortfolioPage> => {
   const params = new URLSearchParams({
     mediaType,
     namespace: 'shutterstock',
-    sortOrder: 'oldest',
+    sortOrder,
     allowInject: 'false',
     normalize: 'true',
     page: String(page),

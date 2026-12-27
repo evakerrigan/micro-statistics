@@ -213,7 +213,6 @@ export const matchAcrossStocks = (
   // 2. Score all valid cross-stock pairs.
   type Candidate = { a: string; b: string; score: number };
   const candidates: Candidate[] = [];
-  const seenPairs = new Set<string>();
 
   // 2a. Hashed items: bucket by mediaType and sort by aspect ratio so we break early when |aspectA - aspectB| > 22.
   const hashedByMedia = new Map<
@@ -256,11 +255,13 @@ export const matchAcrossStocks = (
     }
   }
 
-  // 2b. Unhashed fallback: only check pairs sharing exact normTitle or at least one token.
+  // 2b. Unhashed fallback: only check pairs sharing exact normTitle or enough rare tokens.
   for (const item of items) {
     if (hashes[item.uid]) continue;
     const normA = normTitles.get(item.uid)!;
     const tokA = tokenSets.get(item.uid)!;
+    if (!normA || (normA.length < 12 && tokA.size < 7)) continue;
+    if (titleCounts.get(`${item.stock}:${normA}`) !== 1) continue;
     const media = item.photo.product.mediaType;
 
     const potentialPeers = new Set<StockPhotoPart>();
@@ -269,8 +270,19 @@ export const matchAcrossStocks = (
         potentialPeers.add(peer);
       }
     }
-    if (tokA.size >= 7) {
-      for (const word of tokA) {
+    if (tokA.size >= 7 && !hasSameStockNearDup(item)) {
+      // Dice >= 0.88 with |B| >= 7 requires shared >= ceil((11/14) * |A|),
+      // so B must share at least one of the (|A| - minShared + 1) rarest tokens of A.
+      const minShared = Math.ceil((11 / 14) * tokA.size);
+      const prefixLen = Math.max(1, tokA.size - minShared + 1);
+      const rarestTokens = [...tokA]
+        .sort(
+          (w1, w2) =>
+            (crossUnhashedByToken.get(`${media}:${w1}`)?.length ?? 0) -
+            (crossUnhashedByToken.get(`${media}:${w2}`)?.length ?? 0)
+        )
+        .slice(0, prefixLen);
+      for (const word of rarestTokens) {
         for (const peer of crossUnhashedByToken.get(`${media}:${word}`) ?? []) {
           potentialPeers.add(peer);
         }
@@ -278,28 +290,22 @@ export const matchAcrossStocks = (
     }
 
     for (const b of potentialPeers) {
+      if (item.uid >= b.uid) continue;
       if (b.stock === item.stock) continue;
       if (b.photo.product.mediaType !== media) continue;
       if (hashes[b.uid]) continue;
       const pk = pairKey(item.uid, b.uid);
-      if (seenPairs.has(pk) || blocked.has(pk)) continue;
-      seenPairs.add(pk);
+      if (blocked.has(pk)) continue;
 
       const normB = normTitles.get(b.uid)!;
       const tokB = tokenSets.get(b.uid)!;
+      if (titleCounts.get(`${b.stock}:${normB}`) !== 1) continue;
       const titleSim = tokenSetSimilarity(tokA, tokB);
-      const uniqueExact =
-        normA.length >= 12 &&
-        normA === normB &&
-        titleCounts.get(`${item.stock}:${normA}`) === 1 &&
-        titleCounts.get(`${b.stock}:${normB}`) === 1;
+      const uniqueExact = normA.length >= 12 && normA === normB;
       const uniqueDetailed =
         tokA.size >= 7 &&
         tokB.size >= 7 &&
         titleSim >= 0.88 &&
-        titleCounts.get(`${item.stock}:${normA}`) === 1 &&
-        titleCounts.get(`${b.stock}:${normB}`) === 1 &&
-        !hasSameStockNearDup(item) &&
         !hasSameStockNearDup(b);
       if (uniqueExact || uniqueDetailed) {
         candidates.push({

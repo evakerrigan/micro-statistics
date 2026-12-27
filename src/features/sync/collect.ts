@@ -196,6 +196,31 @@ const fetchMediaPortfolio = async (
       }
     });
   }
+  // If pagination with sortOrder=oldest missed items (e.g. unstable tie-breaking
+  // on same-day uploads), sweep from sortOrder=newest until we reach `total`
+  // or hit 5 consecutive pages with no new items.
+  if (byId.size < total && pageCount > 1) {
+    let consecutiveZeroNew = 0;
+    let sinceSave = 0;
+    for (let page = 1; page <= pageCount && byId.size < total; page++) {
+      const res = await fetchPortfolioPage(session, mediaType, page, 'newest');
+      if (res.items.length === 0) break;
+      let added = 0;
+      for (const item of res.items) {
+        if (!byId.has(item.id)) added += 1;
+        byId.set(item.id, item);
+      }
+      consecutiveZeroNew = added === 0 ? consecutiveZeroNew + 1 : 0;
+      onMemoryUpdate([...byId.values()], [...doneSet], total, headIds);
+      sinceSave += 1;
+      if (sinceSave >= CHECKPOINT_EVERY) {
+        sinceSave = 0;
+        await onCheckpoint([...byId.values()], [...doneSet], total, headIds);
+      }
+      if (consecutiveZeroNew >= 5) break;
+    }
+  }
+
   await onCheckpoint([...byId.values()], [...doneSet], total, headIds);
   onPageDone(pageCount, doneSet.size);
   return [...byId.values()];
