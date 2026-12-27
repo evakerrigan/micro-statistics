@@ -168,6 +168,42 @@ type RawAvailablePeriodsResponse = {
   AvailableStatementPeriods?: RawPeriodItem[];
 };
 
+const parsePeriodParts = (
+  raw: string
+): { year: string; month: string } | null => {
+  const s = raw.trim();
+  if (!s) return null;
+
+  const iso = /^(\d{4})-(\d{2})(?:-\d{2})?/.exec(s);
+  if (iso) {
+    const m = Number(iso[2]);
+    if (m >= 1 && m <= 12) return { year: iso[1], month: iso[2] };
+  }
+
+  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  if (slash) {
+    const first = Number(slash[1]);
+    const second = Number(slash[2]);
+    const mm =
+      first >= 1 && first <= 12
+        ? first
+        : second >= 1 && second <= 12
+          ? second
+          : 0;
+    if (mm > 0) {
+      return { year: slash[3], month: String(mm).padStart(2, '0') };
+    }
+  }
+
+  const monYear = /^([A-Za-z]{3})[-\s]+(\d{4})$/.exec(s);
+  if (monYear) {
+    const mm = MONTH_ABBR[monYear[1].toLowerCase()];
+    if (mm) return { year: monYear[2], month: mm };
+  }
+
+  return null;
+};
+
 export const fetchAvailablePeriods = async (
   session: IstockSession
 ): Promise<GettyPeriod[]> => {
@@ -183,17 +219,23 @@ export const fetchAvailablePeriods = async (
   const periods: GettyPeriod[] = [];
   for (const item of rawList) {
     const val = (item.Value ?? '').trim();
-    const match = /^(\d{4})-(\d{2})-\d{2}/.exec(val);
-    if (!match) continue;
-    const monthKey = `${match[1]}-${match[2]}`;
+    const text = (item.Text ?? '').trim();
+    const parsed = parsePeriodParts(val) ?? parsePeriodParts(text);
+    if (!parsed) continue;
+    const monthKey = `${parsed.year}-${parsed.month}`;
     if (seen.has(monthKey)) continue;
     seen.add(monthKey);
     periods.push({
-      value: val,
+      value: val || text,
       monthKey,
-      year: match[1],
-      month: match[2],
+      year: parsed.year,
+      month: parsed.month,
     });
+  }
+  if (rawList.length > 0 && periods.length === 0) {
+    throw new IstockFormatError(
+      `AvailableStatementPeriod had ${rawList.length} items, none matched (sample: ${JSON.stringify(rawList[0])})`
+    );
   }
   return periods.sort((a, b) => a.monthKey.localeCompare(b.monthKey));
 };

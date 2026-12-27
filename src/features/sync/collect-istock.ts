@@ -16,6 +16,7 @@ import {
   savePartialSync,
   saveSyncCache,
 } from '@/lib/storage';
+import { logSyncEvent } from '@/lib/sync-log';
 import type {
   CachedAssetSale,
   Dataset,
@@ -178,6 +179,7 @@ export const collectIstockDataset = async (
 
     // 1. Monthly royalty statements (with incremental cache for closed months)
     const periods = await fetchAvailablePeriods(session);
+    logSyncEvent(`periods=${periods.length}`, 'istock', 'months');
     const latestPeriodKey =
       periods.length > 0 ? periods[periods.length - 1].monthKey : '';
 
