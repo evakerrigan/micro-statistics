@@ -18,10 +18,13 @@ import {
 import {
   isLikelyWaf403,
   openOrReuseOriginTab,
+  type OriginTabHandle,
   raceWithSignal,
   REQUEST_TIMEOUT_MS,
   RequestTimeoutError,
   safeRemoveTab,
+  waitForTabLoad,
+  waitForTabOrigin,
 } from './tab-session';
 import { logSyncEvent, safeUrlPath } from './sync-log';
 
@@ -30,6 +33,7 @@ const GETTY_ACCOUNT_TAB_PATH = '/Reports/Export';
 
 export const ESP_ORIGIN = 'https://esp.gettyimages.com';
 const ESP_TAB_PATH = '/contribute/stats';
+const ESP_SSO_ACCOUNT_PATH = '/ui/account_manager?path=Reports/Dashboard';
 
 export type IstockAuthSource = 'accountmanagement' | 'esp';
 
@@ -97,22 +101,92 @@ export type IstockSession = {
   close: () => Promise<void>;
 };
 
+const openAccountTabViaEspSso = async (
+  signal?: AbortSignal
+): Promise<OriginTabHandle> => {
+  throwIfAborted(signal);
+  logSyncEvent(
+    'attempting ESP -> accountmanagement SSO handoff',
+    'istock',
+    'connect'
+  );
+  const tab = await chrome.tabs.create({
+    url: `${ESP_ORIGIN}${ESP_SSO_ACCOUNT_PATH}`,
+    active: false,
+  });
+  const tabId = tab.id!;
+
+  try {
+    let landedUrl = await waitForTabOrigin(
+      tabId,
+      GETTY_ACCOUNT_ORIGIN,
+      isLoginUrl,
+      {
+        signal,
+        onAuthRedirect: (url) => {
+          logSyncEvent(
+            `auth redirect (accountmanagement SSO) -> ${safeUrlPath(url)}`,
+            'istock',
+            'connect'
+          );
+          return new IstockAuthError('accountmanagement');
+        },
+      }
+    );
+
+    if (
+      !landedUrl.startsWith(`${GETTY_ACCOUNT_ORIGIN}${GETTY_ACCOUNT_TAB_PATH}`)
+    ) {
+      await chrome.tabs.update(tabId, {
+        url: `${GETTY_ACCOUNT_ORIGIN}${GETTY_ACCOUNT_TAB_PATH}`,
+      });
+      await waitForTabLoad(tabId, signal);
+      const loaded = await chrome.tabs.get(tabId);
+      if (
+        !loaded.url?.startsWith(`${GETTY_ACCOUNT_ORIGIN}/`) ||
+        isLoginUrl(loaded.url)
+      ) {
+        logSyncEvent(
+          `auth redirect (accountmanagement) -> ${safeUrlPath(loaded.url)}`,
+          'istock',
+          'connect'
+        );
+        throw new IstockAuthError('accountmanagement');
+      }
+      landedUrl = loaded.url;
+    }
+
+    return { tabId, url: landedUrl, created: true };
+  } catch (err) {
+    await safeRemoveTab(tabId);
+    throw err;
+  }
+};
+
 export const openIstockSession = async (
   options: SessionOptions = {}
 ): Promise<IstockSession> => {
   const { signal, onRateLimitWait } = options;
   throwIfAborted(signal);
-  const accountTab = await openIstockTab(
-    GETTY_ACCOUNT_ORIGIN,
-    GETTY_ACCOUNT_TAB_PATH,
-    'accountmanagement',
-    signal
-  );
-  let espTab: Awaited<ReturnType<typeof openIstockTab>>;
+  const espTab = await openIstockTab(ESP_ORIGIN, ESP_TAB_PATH, 'esp', signal);
+  let accountTab: OriginTabHandle;
   try {
-    espTab = await openIstockTab(ESP_ORIGIN, ESP_TAB_PATH, 'esp', signal);
+    try {
+      accountTab = await openIstockTab(
+        GETTY_ACCOUNT_ORIGIN,
+        GETTY_ACCOUNT_TAB_PATH,
+        'accountmanagement',
+        signal
+      );
+    } catch (err) {
+      if (err instanceof IstockAuthError) {
+        accountTab = await openAccountTabViaEspSso(signal);
+      } else {
+        throw err;
+      }
+    }
   } catch (err) {
-    if (accountTab.created) await safeRemoveTab(accountTab.tabId);
+    if (espTab.created) await safeRemoveTab(espTab.tabId);
     throw err;
   }
 

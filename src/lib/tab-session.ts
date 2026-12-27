@@ -142,6 +142,87 @@ export type OriginTabHandle = {
 };
 
 /**
+ * Waits for an SSO handoff tab to finish loading on `targetOrigin`.
+ * Ignores intermediate `complete` states on the source origin so client-side
+ * redirects can complete, while failing fast if redirected to a login page.
+ */
+export const waitForTabOrigin = (
+  tabId: number,
+  targetOrigin: string,
+  isLoginUrl: (url: string) => boolean,
+  options: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    onAuthRedirect: (url: string | undefined) => Error;
+  }
+): Promise<string> => {
+  const { signal, timeoutMs = TAB_LOAD_TIMEOUT_MS, onAuthRedirect } = options;
+  if (signal?.aborted) return Promise.reject(new SyncPausedError());
+
+  return new Promise<string>((resolve, reject) => {
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      chrome.tabs.onRemoved.removeListener(onRemoved);
+      signal?.removeEventListener('abort', onAbort);
+    };
+
+    const finish = (err?: unknown, url?: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (err !== undefined) reject(err);
+      else resolve(url ?? '');
+    };
+
+    const checkTab = (tab: chrome.tabs.Tab) => {
+      if (tab.status !== 'complete') return;
+      const url = tab.url;
+      if (url && isLoginUrl(url)) {
+        finish(onAuthRedirect(url));
+      } else if (url?.startsWith(`${targetOrigin}/`)) {
+        finish(undefined, url);
+      }
+    };
+
+    const onUpdated = (
+      id: number,
+      info: chrome.tabs.OnUpdatedInfo,
+      tab: chrome.tabs.Tab
+    ) => {
+      if (id === tabId && info.status === 'complete') {
+        checkTab(tab);
+      }
+    };
+
+    const onRemoved = (id: number) => {
+      if (id === tabId) {
+        finish(new Error('Background tab was closed before finishing load'));
+      }
+    };
+
+    const onAbort = () => {
+      finish(new SyncPausedError());
+    };
+
+    const timer = setTimeout(() => {
+      finish(new RequestTimeoutError('Timed out waiting for SSO redirect'));
+    }, timeoutMs);
+
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.onRemoved.addListener(onRemoved);
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    chrome.tabs
+      .get(tabId)
+      .then(checkTab)
+      .catch((err) => finish(err));
+  });
+};
+
+/**
  * Finds an open completed tab for `origin`, or opens `origin + path` in the
  * background and verifies it did not redirect to a login page.
  */
